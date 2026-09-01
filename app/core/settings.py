@@ -44,7 +44,7 @@ class DBSettings(SettingsBase):
 
 
 class LlmSettings(SettingsBase):
-    """Класс настроек для работы с yandex API."""
+    """Настройки OpenAI-совместимого LLM API."""
     llm_api_key: SecretStr
     llm_api_url: SecretStr
     llm_model: SecretStr

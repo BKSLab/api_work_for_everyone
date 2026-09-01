@@ -30,7 +30,7 @@
 - Агрегирует вакансии из двух внешних источников: **hh.ru** и **Работа России (trudvsem.ru)**
 - Хранит вакансии в PostgreSQL и отдаёт через единый API
 - Управляет **избранными вакансиями** пользователей с TTL-кэшированием
-- Включает **AI-ассистента «Вера»** — генерирует сопроводительные письма и советы по резюме через Yandex LLM
+- Включает **AI-ассистента «Вера»** — генерирует сопроводительные письма и советы по резюме через Google Gemini 3.7 Flash
 - Имеет **веб-панель администратора** (sqladmin) для управления API-ключами и просмотра данных
 
 **Целевые клиенты:** фронтенд-приложение (Next.js, в разработке), Telegram-боты, мобильные приложения.
@@ -51,7 +51,8 @@
 | Миграции | Alembic |
 | Валидация | Pydantic v2 |
 | HTTP-клиент | httpx (async) |
-| LLM | Yandex LLM API |
+| LLM | Google Gemini 3.7 Flash через API Polza.ai |
+| Обезличивание ПДн | Регулярные выражения + Yargy + Natasha NER |
 | Адмика | sqladmin |
 | Линтинг | ruff |
 | ASGI-сервер | Hypercorn |
@@ -111,11 +112,14 @@ app/
 ├── clients/
 │   ├── hh_api_client.py          # HTTP-клиент hh.ru API
 │   ├── tv_api_client.py          # HTTP-клиент trudvsem.ru API
-│   └── llm.py                    # HTTP-клиент Yandex LLM API
+│   └── llm.py                    # HTTP-клиент OpenAI-совместимого LLM API
 │
 ├── core/
 │   ├── settings.py               # Pydantic Settings: все env-переменные
 │   └── config_logger.py          # Настройка логирования
+│
+├── privacy/
+│   └── pii.py                    # Локальное обезличивание payload перед LLM
 │
 ├── db/
 │   ├── models/
@@ -468,6 +472,11 @@ TTL-логика: если `updated_at < 24h` — данные из БД, ина
 - **По вакансии** — быстрый шаблон без участия пользователя.
 - **По анкете** — персонализированный: `questionnaire` → пользователь заполняет → `by-questionnaire`.
 
+Перед HTTP-вызовом LLM весь payload локально обезличивается в `privacy/pii.py`:
+регулярные выражения скрывают структурированные идентификаторы, а Yargy и
+Natasha NER — ФИО. Граница не изменяет исходные ответы, сохраняемые в
+`assistant_sessions`.
+
 #### Сопроводительные письма
 
 | Эндпоинт | Описание |
@@ -737,7 +746,7 @@ SECRET_KEY=...            # Секрет для сессий sqladmin
 ADMIN_LOGIN=admin
 ADMIN_PASSWORD=...
 
-# LLM (Yandex)
+# LLM (Polza.ai / Google Gemini)
 LLM_API_KEY=...
 LLM_API_URL=...
 LLM_MODEL=...

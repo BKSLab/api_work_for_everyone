@@ -2,7 +2,6 @@ import asyncio
 import json
 import random
 from collections.abc import Callable
-from pprint import pprint
 from typing import Any, TypeVar
 
 import httpx
@@ -13,6 +12,11 @@ from exceptions.llm import (
     LlmApiRequestError,
     LlmClientContentError,
     LlmClientRequestError,
+)
+from privacy.pii import (
+    neutralize_pii_placeholders,
+    pii_redaction_scope,
+    redact_pii_value,
 )
 
 PydanticModel = TypeVar("PydanticModel", bound=BaseModel)
@@ -27,14 +31,12 @@ class LlmClient:
         model: str,
         url: str,
         headers: dict,
-        temperature: float = 0.3,
         stream: bool = False,
     ):
         self.httpx_client = httpx_client
         self.model = model
         self.url = url
         self.headers = headers
-        self.temperature = temperature
         self.stream = stream
         self.timeout: int = 90
         self.delay: float = 1.0
@@ -52,7 +54,12 @@ class LlmClient:
 
     async def _send_request_to_llm(self, payload: dict) -> dict:
         """Отправляет один запрос к LLM и возвращает сырой ответ."""
-        data_json = json.dumps(payload, ensure_ascii=False)
+        # Последняя локальная граница перед внешним API: обезличиваем всю
+        # структуру payload, чтобы новый путь вызова не мог случайно обойти PII.
+        with pii_redaction_scope() as redaction_context:
+            redaction_context.reserve_aliases(payload)
+            safe_payload = redact_pii_value(payload, redaction_context)
+        data_json = json.dumps(safe_payload, ensure_ascii=False)
         try:
             logger.info("📤 Отправка запроса к LLM, модель: %s", payload.get('model'))
             response = await self.httpx_client.post(
@@ -90,7 +97,6 @@ class LlmClient:
     def _extract_content(self, response: dict) -> str:
         """Извлекает и валидирует текстовый контент из ответа LLM."""
         try:
-            pprint(response)
             content = response.get("choices")[0].get("message").get("content")
         except (KeyError, IndexError, TypeError) as error:
             raise LlmClientContentError(
@@ -100,7 +106,13 @@ class LlmClient:
         if not content or not content.strip():
             raise LlmClientContentError("LLM вернул пустой ответ")
 
-        return content
+        safe_content, placeholder_counts = neutralize_pii_placeholders(content)
+        if placeholder_counts:
+            logger.warning(
+                "LLM вернул служебные PII-маркеры; они нейтрализованы. Типы: %s.",
+                ", ".join(sorted(placeholder_counts)),
+            )
+        return safe_content
 
     def _extract_validated(self, response: dict, schema: type[PydanticModel]) -> PydanticModel:
         """Извлекает контент из ответа LLM и валидирует его по Pydantic-схеме."""
@@ -178,16 +190,13 @@ class LlmClient:
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": content},
             ],
-            "temperature": self.temperature,
             "max_completion_tokens": max_completion_tokens,
             "stream": self.stream,
-            "reasoning": {
-                "effort": "high",
-                # "max_tokens": 1000,
-                "summary": "detailed",
-                "enabled": True,
-                "exclude": False
-            }
+            # Gemini 3.7 Flash не поддерживает sampling-параметры temperature/top_p.
+            # Для генерации писем и анкет достаточно low reasoning: это уменьшает
+            # задержку и расход скрытых reasoning-токенов.
+            "reasoning_effort": "low",
+            "include_reasoning": False,
         }
         # if schema:
         #     payload["response_format"] = {"type": "json_object"}
