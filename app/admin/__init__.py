@@ -1,23 +1,32 @@
 from pathlib import Path
 
+from fastapi import FastAPI
 from sqladmin import Admin
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from core.settings import get_settings
 
 from .auth import MasterKeyAuth
-from .views import ApiKeyAdmin, AssistantSessionAdmin, FavoriteEventAdmin, SearchEventAdmin, StatsView, UserFavoritesView
+from .views import (
+    ApiKeyAdmin,
+    AssistantSessionAdmin,
+    FavoriteEventAdmin,
+    SearchEventAdmin,
+    StatsView,
+    UserFavoritesView,
+)
 
 _TEMPLATES_DIR = str(Path(__file__).parent.parent / "templates")
 
 
-def create_admin(app, engine) -> Admin:
-    from core.settings import get_settings
+def create_admin(app: FastAPI, engine: AsyncEngine) -> Admin:
+    """Подключает административную панель и её представления."""
     settings = get_settings()
 
     admin = Admin(
         app=app,
         engine=engine,
-        authentication_backend=MasterKeyAuth(
-            secret_key=settings.app.secret_key.get_secret_value()
-        ),
+        authentication_backend=MasterKeyAuth(settings.app),
         title="Работа для всех — Admin",
         base_url="/admin",
         templates_dir=_TEMPLATES_DIR,

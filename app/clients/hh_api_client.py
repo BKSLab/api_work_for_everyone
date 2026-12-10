@@ -5,10 +5,9 @@ from pprint import pformat
 import httpx
 from fastapi import status
 
-from core.settings import get_settings
+from core.settings import AppSettings
 from exceptions.api_clients import HHAPIRequestError
 
-settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
@@ -21,19 +20,15 @@ class HHClient:
     FIRST_ELEMENT: int = 1
     VACANCY_URL: str = "https://api.hh.ru/vacancies/"
 
-    # Ограничение параллельных запросов к HH.ru — сервер режет соединения по IP.
-    # 3 одновременных запроса — рабочий предел для серверного IP.
-    MAX_CONCURRENT_REQUESTS: int = 3
-
-    MAX_RETRIES: int = 3
-    RETRY_DELAY: float = 1.5
-
-    def __init__(self, httpx_client: httpx.AsyncClient):
+    def __init__(self, httpx_client: httpx.AsyncClient, settings: AppSettings) -> None:
         self.httpx_client = httpx_client
         self.headers = {
-            "Authorization": f"Bearer {settings.app.access_token_hh.get_secret_value()}"
+            "Authorization": f"Bearer {settings.access_token_hh.get_secret_value()}"
         }
-        self._semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_REQUESTS)
+        # HH ограничивает число параллельных соединений по IP.
+        self._semaphore = asyncio.Semaphore(settings.hh_max_concurrent_requests)
+        self.max_retries = settings.hh_max_retries
+        self.retry_delay = settings.hh_retry_delay
 
     async def _request_to_api_hh(self, url: str, params: dict | None = None) -> dict:
         """Запрос к API портала 'hh.ru'."""
@@ -47,6 +42,8 @@ class HHClient:
 
             response.raise_for_status()
             response_data = response.json()
+            if not isinstance(response_data, dict):
+                raise ValueError("Ожидался JSON-объект")
             return {"status": True, "search_status": "success", "response_data": response_data}
 
         except httpx.HTTPStatusError as error:
@@ -59,8 +56,8 @@ class HHClient:
                 return {"status": True, "search_status": "not_found", "response_data": {}}
 
             logger.error(
-                "❌ Ошибка HTTP при запросе к API hh.ru. Статус: %s, URL: %s, ответ: %s",
-                status_code, error.request.url, error.response.text,
+                "❌ Ошибка HTTP при запросе к API hh.ru. Статус: %s, URL: %s",
+                status_code, url,
             )
             return {"status": False, "search_status": "request_error", "response_data": {}}
 
@@ -72,10 +69,9 @@ class HHClient:
             )
             return {"status": False, "search_status": "request_error", "response_data": {}}
 
-        except Exception as error:
+        except ValueError:
             logger.error(
-                "❌ Непредвиденная ошибка при запросе к API hh.ru. Детали: %s",
-                error, exc_info=True,
+                "❌ Некорректный JSON при запросе к API hh.ru. URL: %s", url,
             )
             return {"status": False, "search_status": "request_error", "response_data": {}}
 
@@ -132,16 +128,16 @@ class HHClient:
 
     async def _request_with_retry(self, url: str, params: dict | None = None) -> dict:
         """Выполняет запрос к API hh.ru с повторами при ошибке."""
-        for attempt in range(1, self.MAX_RETRIES + 1):
+        for attempt in range(1, self.max_retries + 1):
             result = await self._request_to_api_hh(url=url, params=params)
             if result.get("status"):
                 return result
-            if attempt < self.MAX_RETRIES:
+            if attempt < self.max_retries:
                 logger.warning(
                     "⚠️ Попытка %d/%d не удалась (hh.ru). Повтор через %.1fс. URL: %s",
-                    attempt, self.MAX_RETRIES, self.RETRY_DELAY, url,
+                    attempt, self.max_retries, self.retry_delay, url,
                 )
-                await asyncio.sleep(self.RETRY_DELAY)
+                await asyncio.sleep(self.retry_delay)
         return result
 
     async def _request_page_with_semaphore(self, region_code_hh: str, location: str, page: int) -> dict:

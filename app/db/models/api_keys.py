@@ -14,14 +14,18 @@ class ApiKey(Base):
 
     __tablename__ = 'api_keys'
 
-    id: Mapped[int] = mapped_column(primary_key=True, comment='Уникальный идентификатор API-ключа.')
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+        doc='Внутренний идентификатор записи API-ключа.',
+        comment='Уникальный идентификатор API-ключа.',
+    )
     hashed_key: Mapped[str] = mapped_column(
         String(255),
         unique=True,
         nullable=False,
         index=True,
         doc='Хэшированное представление API-ключа для безопасного хранения.',
-        comment='Односторонний хэш API-ключа (например, SHA-256), хранимый в базе данных.'
+        comment='Односторонний bcrypt-хеш полного API-ключа.'
     )
     api_key_prefix: Mapped[str] = mapped_column(
         String(16),

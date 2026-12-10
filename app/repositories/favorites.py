@@ -1,13 +1,12 @@
 import logging
-from pprint import pformat
 
-from sqlalchemy import Result, func, insert, select, update
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import Result, delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.favorites import FavoriteVacancies
 from exceptions.repositories import FavoritesRepositoryError
-from exceptions.vacancies import VacancyAlreadyInFavoritesError
 
 logger = logging.getLogger(__name__)
 
@@ -19,51 +18,54 @@ class FavoritesRepository:
         self.db_session = db_session
 
     async def add_vacancy(self, favorite_data: dict) -> bool:
-        """Добавляет вакансию в избранное."""
+        """Добавляет вакансию. Возвращает False, если она уже есть у пользователя."""
         try:
             stmt = (
                 insert(FavoriteVacancies)
                 .values(favorite_data)
+                .on_conflict_do_nothing(
+                    index_elements=[FavoriteVacancies.user_id, FavoriteVacancies.vacancy_id]
+                )
+                .returning(FavoriteVacancies.id)
             )
-            await self.db_session.execute(statement=stmt)
+            result = await self.db_session.execute(statement=stmt)
+            inserted = result.scalar_one_or_none() is not None
             await self.db_session.commit()
+            return inserted
 
-        except IntegrityError as error:
-            await self.db_session.rollback()
-            raise VacancyAlreadyInFavoritesError(favorite_data=favorite_data) from error
-
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
             await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details="Ошибка при добавлении вакансии в избранное."
             ) from error
 
-    async def delete_vacancy(self, vacancy_id: str, user_id: str) -> bool:
-        """Удаляет вакансию из избранного и возвращает статус операции."""
+    async def delete_vacancy(self, vacancy_id: str, user_id: str) -> dict | None:
+        """Удаляет вакансию и возвращает поля снимка для события удаления."""
         try:
-            stmt = select(FavoriteVacancies).where(
-                FavoriteVacancies.vacancy_id == vacancy_id,
-                FavoriteVacancies.user_id == user_id
+            stmt = (
+                delete(FavoriteVacancies)
+                .where(
+                    FavoriteVacancies.vacancy_id == vacancy_id,
+                    FavoriteVacancies.user_id == user_id,
+                )
+                .returning(
+                    FavoriteVacancies.vacancy_name,
+                    FavoriteVacancies.employer_name,
+                    FavoriteVacancies.vacancy_source,
+                    FavoriteVacancies.location,
+                    FavoriteVacancies.category,
+                    FavoriteVacancies.salary,
+                    FavoriteVacancies.description,
+                )
             )
             result = await self.db_session.execute(stmt)
-            favorite_entry = result.scalar_one_or_none()
-
-            if favorite_entry is None:
-                logger.warning(
-                    "⚠️ Попытка удаления несуществующей вакансии из избранного. "
-                    "ID вакансии: %s, ID пользователя: %s", vacancy_id, user_id
-                )
-                return False
-
-            await self.db_session.delete(favorite_entry)
+            favorite = result.mappings().one_or_none()
             await self.db_session.commit()
-            logger.info(
-                "🗑️ Вакансия успешно удалена из избранного. "
-                "ID вакансии: %s, ID пользователя: %s", vacancy_id, user_id
-            )
-            return True
+            if favorite is not None:
+                logger.info("🗑️ Вакансия %s удалена из избранного пользователя %s.", vacancy_id, user_id)
+            return dict(favorite) if favorite is not None else None
 
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
             await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details=(
@@ -85,7 +87,7 @@ class FavoritesRepository:
             )
             await self.db_session.execute(stmt)
             await self.db_session.commit()
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
             await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details=f"Ошибка при обновлении вакансии в избранном. ID вакансии: {vacancy_id}."
@@ -100,7 +102,8 @@ class FavoritesRepository:
             result: Result = await self.db_session.execute(statement=stmt)
             count: int = result.scalar_one()
             return count
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details=(
                     f"Ошибка при подсчёте избранных вакансий. ID пользователя: {user_id}."
@@ -113,13 +116,15 @@ class FavoritesRepository:
             stmt = (
                 select(FavoriteVacancies)
                 .where(FavoriteVacancies.user_id == user_id)
+                .order_by(FavoriteVacancies.id)
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
             result: Result = await self.db_session.execute(statement=stmt)
             vacancies: list[FavoriteVacancies] = result.scalars().all()
             return vacancies
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details=(
                     f"Ошибка при получении списка избранных вакансий. "
@@ -128,7 +133,7 @@ class FavoritesRepository:
             ) from error
 
     async def get_vacancy_by_id(self, vacancy_id: str, user_id: str | None) -> FavoriteVacancies | None:
-        """Возвращает любую запись из избранного по vacancy_id (без привязки к пользователю)."""
+        """Возвращает запись из избранного по vacancy_id, при наличии фильтрует по user_id."""
         try:
             if user_id:
                 stmt = (
@@ -147,7 +152,8 @@ class FavoritesRepository:
                 )
             result: Result = await self.db_session.execute(statement=stmt)
             return result.scalar_one_or_none()
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details=f"Ошибка при получении вакансии из избранного. ID вакансии: {vacancy_id}."
             ) from error
@@ -175,10 +181,10 @@ class FavoritesRepository:
                 )
             )
             result: Result = await self.db_session.execute(statement=stmt)
-            vacancies: list[FavoriteVacancies] = result.scalars().all()
-            return set(vacancies)
+            return set(result.scalars())
 
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise FavoritesRepositoryError(
                 error_details=(
                     f"Ошибка при получении ID избранных вакансий. ID пользователя: {user_id}."

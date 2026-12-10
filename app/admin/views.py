@@ -2,9 +2,9 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from markupsafe import Markup
+from sqladmin import BaseView, ModelView, expose
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqladmin import BaseView, ModelView, expose
 from starlette.requests import Request
 from starlette.responses import Response
 

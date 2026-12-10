@@ -13,7 +13,11 @@ class QuestionnaireResponseSchema(BaseModel):
     """Анкета, сгенерированная AI-ассистентом по данным вакансии."""
 
     questions_count: int = Field(..., description="Количество вопросов в анкете.", examples=[5])
-    questions: list[QuestionSchema] = Field(..., description="Список вопросов анкеты.")
+    questions: list[QuestionSchema] = Field(
+        ...,
+        description="Список вопросов анкеты.",
+        examples=[[{"id": 1, "text": "Расскажите о своём опыте.", "required": True}]],
+    )
 
 
 class QuestionAnswerSchema(BaseModel):
@@ -53,6 +57,7 @@ class AssistantQuestionnaireRequestSchema(BaseModel):
     answers: list[QuestionAnswerSchema] = Field(
         ...,
         description="Список ответов соискателя на вопросы анкеты.",
+        examples=[[{"id": 1, "text": "Расскажите о своём опыте.", "answer": "Консультировал клиентов."}]],
     )
 
 
@@ -62,4 +67,5 @@ class AssistantTextResponseSchema(BaseModel):
     result: str = Field(
         ...,
         description="HTML-текст сгенерированного контента.",
+        examples=["<p>Опишите опыт консультирования клиентов.</p>"],
     )

@@ -5,6 +5,7 @@ from pprint import pformat
 
 import httpx
 
+from core.settings import AppSettings
 from exceptions.api_clients import TVAPIRequestError
 
 logger = logging.getLogger(__name__)
@@ -25,11 +26,10 @@ class TVClient:
         "http://opendata.trudvsem.ru/api/v1/vacancies/vacancy"
     )
 
-    MAX_RETRIES: int = 3
-    RETRY_DELAY: float = 1.5
-
-    def __init__(self, httpx_client: httpx.AsyncClient):
+    def __init__(self, httpx_client: httpx.AsyncClient, settings: AppSettings) -> None:
         self.httpx_client = httpx_client
+        self.max_retries = settings.tv_max_retries
+        self.retry_delay = settings.tv_retry_delay
 
     async def _request_to_api_tv(self, url: str, params: dict | None = None) -> dict:
         """Запрос к API портала 'trudvsem.ru'."""
@@ -44,13 +44,15 @@ class TVClient:
             )
             response.raise_for_status()
             response_data = response.json()
+            if not isinstance(response_data, dict):
+                raise ValueError("Ожидался JSON-объект")
             return {"status": True, "response_data": response_data}
 
         except httpx.HTTPStatusError as error:
             status_code = error.response.status_code
             logger.error(
-                "❌ Ошибка HTTP при запросе к API trudvsem.ru. Статус: %s, URL: %s, ответ: %s",
-                status_code, error.request.url, error.response.text,
+                "❌ Ошибка HTTP при запросе к API trudvsem.ru. Статус: %s, URL: %s",
+                status_code, url,
             )
         except httpx.RequestError as error:
             logger.error(
@@ -58,10 +60,9 @@ class TVClient:
                 error.request.url, type(error).__name__, repr(error),
                 exc_info=True,
             )
-        except Exception as error:
+        except ValueError:
             logger.error(
-                "❌ Непредвиденная ошибка при запросе к API trudvsem.ru. Детали: %s",
-                error, exc_info=True,
+                "❌ Некорректный JSON при запросе к API trudvsem.ru. URL: %s", url,
             )
         return {"status": False, "response_data": {}}
 
@@ -71,16 +72,16 @@ class TVClient:
 
     async def _request_with_retry(self, url: str, params: dict | None = None) -> dict:
         """Выполняет запрос к API trudvsem.ru с повторами при ошибке."""
-        for attempt in range(1, self.MAX_RETRIES + 1):
+        for attempt in range(1, self.max_retries + 1):
             result = await self._request_to_api_tv(url=url, params=params)
             if result.get("status"):
                 return result
-            if attempt < self.MAX_RETRIES:
+            if attempt < self.max_retries:
                 logger.warning(
                     "⚠️ Попытка %d/%d не удалась (trudvsem.ru). Повтор через %.1fс. URL: %s",
-                    attempt, self.MAX_RETRIES, self.RETRY_DELAY, url,
+                    attempt, self.max_retries, self.retry_delay, url,
                 )
-                await asyncio.sleep(self.RETRY_DELAY)
+                await asyncio.sleep(self.retry_delay)
         return result
 
     def _create_vacancies_tasks(self, request_url: str, count_pages: int) -> list:

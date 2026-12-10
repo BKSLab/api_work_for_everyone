@@ -1,5 +1,5 @@
 import logging
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 
@@ -55,15 +55,16 @@ logger = logging.getLogger(__name__)
             "description": "Ошибка валидации: неверные данные в запросе.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid location value."}
+                    "example": {"detail": "Некорректное название населённого пункта: 'Ижевск1'. "
+                        "Название должно быть на русском языке и не содержать цифр."}
                 }
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -71,7 +72,7 @@ logger = logging.getLogger(__name__)
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -79,7 +80,7 @@ logger = logging.getLogger(__name__)
             "description": "Регион с указанным кодом не найден.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Region with code '99' not found."}
+                    "example": {"detail": "Регион с кодом '99' не найден. Проверьте корректность кода."}
                 }
             },
         },
@@ -87,7 +88,7 @@ logger = logging.getLogger(__name__)
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing vacancies data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных вакансий. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -106,6 +107,9 @@ async def search_and_download_vacancies(
 
     Returns:
         Модель с информацией о количестве найденных вакансий.
+
+    Raises:
+        HTTPException: Если населённый пункт некорректен, регион не найден или произошла ошибка сервиса.
     """
     logger.info(
         "🚀 Запрос POST /search. Населённый пункт: '%s', код региона: %s.",
@@ -113,15 +117,8 @@ async def search_and_download_vacancies(
         data.region_code,
     )
     try:
-        # 1. Валидация и получение данных по региону
-        validated_data = await vacancies_service.validation_and_get_region_data(
+        vacancies_info = await vacancies_service.search_and_download_vacancies(
             location=data.location, region_code=data.region_code
-        )
-
-        # 2. Запрос вакансий и сохранение их в БД
-        vacancies_info = await vacancies_service.get_vacancies_info(
-            location=validated_data.get("location"),
-            region_data=validated_data.get("region_data"),
         )
         logger.info("✅ Запрос POST /search выполнен. Населённый пункт: '%s'.", data.location)
         return vacancies_info
@@ -189,10 +186,10 @@ async def search_and_download_vacancies(
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -200,7 +197,7 @@ async def search_and_download_vacancies(
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -208,7 +205,7 @@ async def search_and_download_vacancies(
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing vacancies data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных вакансий. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -218,14 +215,14 @@ async def search_and_download_vacancies(
 async def get_vacancies(
     vacancies_service: VacanciesServiceDep,
     location: Annotated[str, Query(description="Наименование населенного пункта")],
-    user_id: Annotated[Optional[str], Query(description="Идентификатор пользователя во внешней системе")] = None,
+    user_id: Annotated[str | None, Query(description="Идентификатор пользователя во внешней системе")] = None,
     page: Annotated[int, Query(ge=1, description="Номер страницы.")] = 1,
     page_size: Annotated[
         int, Query(ge=1, le=100, description="Количество вакансий на странице.")
     ] = 10,
-    keyword: Annotated[Optional[str], Query(description="Ключевое слово для поиска в названии и описании вакансии.")] = None,
-    source: Annotated[Optional[Literal["hh.ru", "trudvsem.ru"]], Query(description="Фильтр по источнику вакансий.")] = None,
-):
+    keyword: Annotated[str | None, Query(description="Ключевое слово для поиска в названии и описании вакансии.")] = None,
+    source: Annotated[Literal["hh.ru", "trudvsem.ru"] | None, Query(description="Фильтр по источнику вакансий.")] = None,
+) -> VacanciesListSchema:
     """Возвращает список вакансий по населенному пункту с пагинацией.
 
     Args:
@@ -239,6 +236,9 @@ async def get_vacancies(
 
     Returns:
         Модель со списком вакансий и информацией о пагинации.
+
+    Raises:
+        HTTPException: Если список вакансий недоступен.
     """
     logger.info(
         "🚀 Запрос GET /list. Населённый пункт: '%s', страница: %s, размер: %s, ключевое слово: %s, источник: %s.",
@@ -308,10 +308,10 @@ async def get_vacancies(
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -319,7 +319,7 @@ async def get_vacancies(
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -327,7 +327,7 @@ async def get_vacancies(
             "description": "Вакансия с указанным ID не найдена.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Vacancy with id '12345' not found."}
+                    "example": {"detail": "Вакансия с ID '12345' не найдена. Проверьте корректность ID."}
                 }
             },
         },
@@ -335,7 +335,7 @@ async def get_vacancies(
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing vacancies data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных вакансий. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -345,8 +345,8 @@ async def get_vacancies(
 async def get_vacancy_by_id(
     vacancy_id: Annotated[str, Path(description="ID вакансии")],
     vacancies_service: VacanciesServiceDep,
-    user_id: Annotated[Optional[str], Query(description="Идентификатор пользователя во внешней системе")] = None,
-):
+    user_id: Annotated[str | None, Query(description="Идентификатор пользователя во внешней системе")] = None,
+) -> VacancySchema:
     """Возвращает подробную информацию о вакансии по её ID.
 
     Args:
@@ -356,6 +356,9 @@ async def get_vacancy_by_id(
 
     Returns:
         Модель с детальной информацией о вакансии.
+
+    Raises:
+        HTTPException: Если вакансия не найдена или её данные недоступны.
     """
     logger.info("🚀 Запрос GET /{vacancy_id}. ID вакансии: %s.", vacancy_id)
     try:

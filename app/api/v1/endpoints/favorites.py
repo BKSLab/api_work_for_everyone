@@ -1,5 +1,5 @@
 import logging
-from typing import Annotated, Optional
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 
@@ -42,10 +42,10 @@ logger = logging.getLogger(__name__)
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
             "description": "Вакансия не найдена.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Vacancy with id '12345' not found."}
+                    "example": {"detail": "Вакансия с ID '12345' не найдена. Проверьте корректность ID."}
                 }
             },
         },
@@ -69,7 +69,7 @@ logger = logging.getLogger(__name__)
             "description": "Вакансия уже добавлена в избранное.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Vacancy is already in favorites."}
+                    "example": {"detail": "Данная вакансия уже добавлена в избранное."}
                 }
             },
         },
@@ -77,7 +77,7 @@ logger = logging.getLogger(__name__)
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing favorites data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных избранного. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -87,7 +87,7 @@ logger = logging.getLogger(__name__)
 async def add_vacancy(
     data: VacancyAddFavoriteSchema,
     vacancies_service: VacanciesServiceDep,
-):
+) -> MsgSchema:
     """Добавляет вакансию в избранное для текущего пользователя.
 
     Args:
@@ -96,6 +96,9 @@ async def add_vacancy(
 
     Returns:
         Сообщение об успешном добавлении вакансии.
+
+    Raises:
+        HTTPException: Если вакансия не найдена, уже в избранном или произошла ошибка сервиса.
     """
     user_id = data.user_id
     vacancy_id = data.vacancy_id
@@ -113,8 +116,7 @@ async def add_vacancy(
         VacancyNotFoundError,
         VacanciesServiceError,
         FavoritesRepositoryError,
-        VacancyAlreadyInFavoritesError
-
+        VacancyAlreadyInFavoritesError,
     ) as error:
         logger.exception(
             "❌ Ошибка при добавлении вакансии в избранное. ID вакансии: %s, ID пользователя: %s. Детали: %s",
@@ -141,13 +143,14 @@ async def add_vacancy(
     description="Удаляет вакансию из избранного для зарегистрированного пользователя.",
     operation_id="deleteVacancyFromFavorites",
     response_description="Вакансия успешно удалена, тело ответа отсутствует",
+    response_model=None,
     responses={
         204: {"description": "Вакансия успешно удалена из избранного."},
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -155,7 +158,7 @@ async def add_vacancy(
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -163,7 +166,7 @@ async def add_vacancy(
             "description": "Вакансия не найдена в избранном.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Vacancy with id '12345' not found."}
+                    "example": {"detail": "Вакансия с ID '12345' не найдена. Проверьте корректность ID."}
                 }
             },
         },
@@ -171,7 +174,7 @@ async def add_vacancy(
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing favorites data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных избранного. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -180,12 +183,15 @@ async def add_vacancy(
 async def delete_vacancy(
     data: VacancyAddFavoriteSchema,
     vacancies_service: VacanciesServiceDep,
-):
+) -> None:
     """Удаляет вакансию из избранного для текущего пользователя.
 
     Args:
         data: Данные для удаления вакансии из избранного.
         vacancies_service: Сервис для работы с вакансиями.
+
+    Raises:
+        HTTPException: Если вакансия не найдена в избранном или произошла ошибка сервиса.
     """
     user_id = data.user_id
     vacancy_id = data.vacancy_id
@@ -267,10 +273,10 @@ async def delete_vacancy(
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -278,7 +284,7 @@ async def delete_vacancy(
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -286,7 +292,7 @@ async def delete_vacancy(
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing favorites data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных избранного. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -313,7 +319,7 @@ async def get_favorites_vacancies(
             description='Количество вакансий на странице.'
         )
     ] = 10,
-):
+) -> FavoriteVacanciesListSchema:
     """Возвращает список избранных вакансий пользователя с пагинацией.
 
     Args:
@@ -324,6 +330,9 @@ async def get_favorites_vacancies(
 
     Returns:
         Список избранных вакансий с информацией о пагинации.
+
+    Raises:
+        HTTPException: Если список избранного недоступен.
     """
     logger.info(
         "🚀 Запрос GET /favorites/list. Пользователь: '%s', страница: %s, размер: %s.",
@@ -396,10 +405,10 @@ async def get_favorites_vacancies(
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -407,7 +416,7 @@ async def get_favorites_vacancies(
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -415,7 +424,7 @@ async def get_favorites_vacancies(
             "description": "Вакансия с указанным ID не найдена в избранном.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Vacancy with id '12345' not found."}
+                    "example": {"detail": "Вакансия с ID '12345' не найдена. Проверьте корректность ID."}
                 }
             },
         },
@@ -423,7 +432,7 @@ async def get_favorites_vacancies(
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing vacancies data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных вакансий. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -434,7 +443,7 @@ async def get_favorites_vacancy_by_id(
     vacancy_id: Annotated[str, Path(description="ID вакансии")],
     vacancies_service: VacanciesServiceDep,
     user_id: Annotated[str, Query(description="Идентификатор пользователя во внешней системе")] = None,
-):
+) -> VacancySchema:
     """Возвращает подробную информацию о вакансии из избранного по её ID.
 
     Args:
@@ -444,6 +453,9 @@ async def get_favorites_vacancy_by_id(
 
     Returns:
         Модель с детальной информацией о вакансии.
+
+    Raises:
+        HTTPException: Если вакансия не найдена или её данные недоступны.
     """
     logger.info("🚀 Запрос GET /favorites/{vacancy_id}. ID вакансии: %s.", vacancy_id)
     try:

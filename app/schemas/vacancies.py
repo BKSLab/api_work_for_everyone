@@ -197,8 +197,8 @@ class VacancySchema(BaseModel):
         mode='before',
     )
     @classmethod
-    def none_to_empty_string(cls, v: object) -> str:
-        return '' if v is None else v
+    def none_to_empty_string(cls, value: object) -> object:
+        return '' if value is None else value
 
 
 class VacanciesListSchema(BaseModel):
@@ -209,7 +209,7 @@ class VacanciesListSchema(BaseModel):
     page_size: int = Field(..., description='Количество вакансий на странице.', examples=[10])
     vacancies_count_hh: int = Field(0, description='Количество вакансий из hh.ru с учётом фильтров.', examples=[84])
     vacancies_count_tv: int = Field(0, description='Количество вакансий из trudvsem.ru с учётом фильтров.', examples=[58])
-    items: list[VacancySchema] = Field(..., description='Список вакансий на текущей странице.')
+    items: list[VacancySchema] = Field(..., description='Список вакансий на текущей странице.', examples=[[]])
 
 
 class FavoriteVacanciesListSchema(BaseModel):
@@ -218,11 +218,15 @@ class FavoriteVacanciesListSchema(BaseModel):
     total: int = Field(..., description='Общее количество вакансий в избранном.', examples=[25])
     page: int = Field(..., description='Текущий номер страницы.', examples=[1])
     page_size: int = Field(..., description='Количество вакансий на странице.', examples=[10])
-    items: list[VacancySchema] = Field(..., description='Список избранных вакансий на текущей странице.')
+    items: list[VacancySchema] = Field(
+        ..., description='Список избранных вакансий на текущей странице.', examples=[[]]
+    )
 
 
 class VacancyAddFavoriteSchema(BaseModel):
     """Тело запроса для добавления или удаления вакансии из избранного."""
+
+    model_config = ConfigDict(json_schema_extra={'example': {'user_id': 'user_123', 'vacancy_id': '12345'}})
 
     user_id: str = Field(
         ...,
@@ -239,4 +243,8 @@ class VacancyAddFavoriteSchema(BaseModel):
 class MsgSchema(BaseModel):
     """Простой ответ с текстовым сообщением."""
 
-    message: str = Field(..., description='Текст сообщения об успешном выполнении операции.')
+    message: str = Field(
+        ...,
+        description='Текст сообщения об успешном выполнении операции.',
+        examples=['Вакансия с vacancy_id=12345 успешно добавлена в избранное.'],
+    )

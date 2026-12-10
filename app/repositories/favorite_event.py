@@ -1,7 +1,6 @@
 import logging
 
 from sqlalchemy import insert
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.favorite_event import FavoriteEvent
@@ -21,6 +20,6 @@ class FavoriteEventRepository:
             stmt = insert(FavoriteEvent).values(**data)
             await self.db_session.execute(stmt)
             await self.db_session.commit()
-        except (SQLAlchemyError, Exception) as error:
+        except Exception as error:
             await self.db_session.rollback()
-            logger.warning("⚠️ Не удалось сохранить событие избранного: %s", error)
+            logger.warning("⚠️ Не удалось сохранить событие избранного: %s.", type(error).__name__)

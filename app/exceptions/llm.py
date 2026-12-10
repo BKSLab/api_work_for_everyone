@@ -2,18 +2,18 @@ from fastapi import status
 
 
 class LlmClientRequestError(Exception):
-    """Исключение при запросе к llm-proxy-service"""
+    """Ошибка транспорта одной попытки запроса к LLM."""
 
 
 class LlmClientContentError(Exception):
-    """Исключение обработки ответа от llm-proxy-service"""
+    """Ошибка разбора или валидации ответа одной попытки вызова LLM."""
 
 
 class LlmApiRequestError(Exception):
-    """Ошибка при обращении к API 'trudvsem.ru'."""
+    """Корректный ответ от LLM API не получен за заданное число попыток."""
     status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
 
-    def __init__(self, error_details: str, request_url: str):
+    def __init__(self, error_details: str, request_url: str) -> None:
         self.error_details = error_details
         self.request_url = request_url
         super().__init__(self.error_details, self.request_url)

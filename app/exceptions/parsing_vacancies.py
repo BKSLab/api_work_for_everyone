@@ -2,10 +2,16 @@ from fastapi import status
 
 
 class VacancyParseError(Exception):
-    """Ошибка при разборе вакансий от Trudvsem"""
+    """Ошибка при разборе данных вакансий внешнего источника."""
     status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
 
-    def __init__(self, error_details: str, vacancy_id: str, employer_code: str, source: str):
+    def __init__(
+        self,
+        error_details: str,
+        vacancy_id: str | int | None,
+        employer_code: str | int | None,
+        source: str,
+    ) -> None:
         self.error_details = error_details
         self.vacancy_id = vacancy_id
         self.employer_code = employer_code

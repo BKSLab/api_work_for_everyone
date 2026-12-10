@@ -1,5 +1,7 @@
+import asyncio
 import logging
 from datetime import datetime, timezone
+from hmac import compare_digest
 
 from core.settings import Settings
 from db.models.api_keys import ApiKey
@@ -11,7 +13,12 @@ from exceptions.api_keys import (
     MasterApiKeyError,
 )
 from repositories.api_keys import ApiKeyRepository
-from schemas.api_key import ApiKeyCreate, ApiKeyResponse, ApiKeyStatusResponse
+from schemas.api_key import (
+    ApiKeyCreate,
+    ApiKeyInfoResponse,
+    ApiKeyResponse,
+    ApiKeyStatusResponse,
+)
 from utils.security import (
     DB_PREFIX_SECRET_LENGTH,
     generate_api_key,
@@ -29,7 +36,7 @@ class ApiKeyService:
             self,
             api_key_repository: ApiKeyRepository,
             settings: Settings,
-    ):
+    ) -> None:
         self.api_key_repository = api_key_repository
         self.settings = settings
 
@@ -40,9 +47,7 @@ class ApiKeyService:
         if "_" not in api_key:
             raise InvalidApiKeyError()
 
-        parts = api_key.split("_")
-        key_prefix = parts[0]
-        secret_part = parts[1]
+        key_prefix, secret_part = api_key.split("_", 1)
 
         # Восстанавливаем префикс, который хранится в БД
         db_prefix = f"{key_prefix}_{secret_part[:DB_PREFIX_SECRET_LENGTH]}"
@@ -51,8 +56,8 @@ class ApiKeyService:
         api_key_obj = await self.api_key_repository.get_by_prefix(db_prefix)
 
         # Если по префиксу ничего не найдено, или ключ не прошел проверку хеша
-        if api_key_obj is None or not verify_password(
-            plain_password=api_key, hashed_password=api_key_obj.hashed_key
+        if api_key_obj is None or not await asyncio.to_thread(
+            verify_password, api_key, api_key_obj.hashed_key
         ):
             raise InvalidApiKeyError()
 
@@ -84,11 +89,10 @@ class ApiKeyService:
         Raises:
             MasterApiKeyError: Если предоставлен неверный мастер-ключ.
         """
-        if master_key != self.settings.app.master_api_key.get_secret_value():
-            raise MasterApiKeyError()
+        self._verify_master_key(master_key)
 
         full_key, db_prefix = generate_api_key(prefix="wfe")
-        hashed_api_key = hash_password(full_key)
+        hashed_api_key = await asyncio.to_thread(hash_password, full_key)
 
         created_key_obj = await self.api_key_repository.add_api_key(
             hashed_key=hashed_api_key,
@@ -126,8 +130,7 @@ class ApiKeyService:
             MasterApiKeyError: Если предоставлен неверный мастер-ключ.
             ApiKeyNotFoundError: Если API-ключ с таким префиксом не найден.
         """
-        if master_key != self.settings.app.master_api_key.get_secret_value():
-            raise MasterApiKeyError()
+        self._verify_master_key(master_key)
 
         deactivated_key_obj = await self.api_key_repository.update_is_active_by_prefix(
             api_key_prefix=api_key_prefix, is_active=False
@@ -141,7 +144,7 @@ class ApiKeyService:
             is_active=deactivated_key_obj.is_active,
         )
 
-    async def get_all_api_keys(self, master_key: str) -> list[ApiKey]:
+    async def get_all_api_keys(self, master_key: str) -> list[ApiKeyInfoResponse]:
         """
         Возвращает список всех API-ключей.
 
@@ -154,7 +157,12 @@ class ApiKeyService:
         Raises:
             MasterApiKeyError: Если предоставлен неверный мастер-ключ.
         """
-        if master_key != self.settings.app.master_api_key.get_secret_value():
-            raise MasterApiKeyError()
+        self._verify_master_key(master_key)
+        api_keys = await self.api_key_repository.get_all_keys()
+        return [ApiKeyInfoResponse.model_validate(key) for key in api_keys]
 
-        return await self.api_key_repository.get_all_keys()
+    def _verify_master_key(self, master_key: str) -> None:
+        """Сверяет мастер-ключ с настроенным секретом."""
+        expected_key = self.settings.app.master_api_key.get_secret_value()
+        if not compare_digest(master_key.encode(), expected_key.encode()):
+            raise MasterApiKeyError()

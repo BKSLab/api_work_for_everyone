@@ -1,6 +1,5 @@
 import logging
 import re
-from pprint import pformat
 
 from exceptions.parsing_vacancies import VacancyParseError
 
@@ -35,18 +34,19 @@ class VacanciesParsingService:
         Raises:
             VacancyParseError: Если в процессе обработки данных возникает ошибка.
         """
-        vacancy_id = vacancy.get("id")
-        employer_code = vacancy.get("company", {}).get("companycode")
-
-        logger.info(
-            "📦 Парсинг детальной информации вакансии trudvsem.ru. ID: %s, код компании: %s",
-            vacancy_id, employer_code
-        )
+        vacancy_id = employer_code = None
         try:
+            vacancy_id = vacancy.get("id")
+            company = self._object(vacancy.get("company"))
+            employer_code = company.get("companycode")
+            logger.info(
+                "📦 Парсинг детальной информации вакансии trudvsem.ru. ID: %s, код компании: %s",
+                vacancy_id, employer_code,
+            )
             salary = vacancy.get("salary") or self.DEFAULT_SALARY
-            employer_name = vacancy.get("company", {}).get("name")
+            employer_name = company.get("name")
 
-            requirement = vacancy.get("requirement") or {}
+            requirement = self._object(vacancy.get("requirement"))
             experience_required = requirement.get("education", self.DEFAULT_NOT_SPECIFIED)
             requirements = vacancy.get("requirements", self.DEFAULT_NOT_SPECIFIED) or self.DEFAULT_NOT_SPECIFIED
 
@@ -70,28 +70,19 @@ class VacanciesParsingService:
                 "work_format": self.DEFAULT_NOT_SPECIFIED,
                 "experience_required": experience_required,
                 "requirements": requirements,
-                "category": vacancy.get("category", {}).get("specialisation", self.DEFAULT_NOT_SPECIFIED),
+                "category": self._object(vacancy.get("category")).get("specialisation", self.DEFAULT_NOT_SPECIFIED),
                 "social_protected": vacancy.get("social_protected", self.DEFAULT_NOT_SPECIFIED),
             }
             pars_vacancy_data = self._sanitize_vacancy(pars_vacancy_data)
-            logger.info(
-                "✅ Вакансия trudvsem.ru распарсена. ID: %s:\n%s",
-                vacancy_id,
-                pformat(pars_vacancy_data)
-            )
+            logger.info("✅ Вакансия trudvsem.ru распарсена. ID: %s", vacancy_id)
             return pars_vacancy_data
         except Exception as error:
-            logger.exception(
-                "❌ Ошибка парсинга вакансии trudvsem.ru. ID: %s. Детали: %s",
-                vacancy_id,
-                error
-            )
             raise VacancyParseError(
                 error_details="Ошибка при обработке данных вакансии.",
                 vacancy_id=vacancy_id,
                 employer_code=employer_code,
                 source="trudvsem.ru API",
-            )
+            ) from error
 
     def parse_vacancy_details_hh(self, vacancy: dict) -> dict:
         """
@@ -106,17 +97,15 @@ class VacanciesParsingService:
         Raises:
             VacancyParseError: Если в процессе обработки данных возникает ошибка.
         """
-        vacancy_id = vacancy.get("id")
-        logger.info(
-            "📦 Парсинг детальной информации вакансии hh.ru. ID: %s",
-            vacancy_id
-        )
+        vacancy_id = employer_code = None
         try:
-            employer = vacancy.get("employer", {}) or {}
+            vacancy_id = vacancy.get("id")
+            logger.info("📦 Парсинг детальной информации вакансии hh.ru. ID: %s", vacancy_id)
+            employer = self._object(vacancy.get("employer"))
             employer_name = employer.get("name", self.DEFAULT_NOT_SPECIFIED)
             employer_code = employer.get("id", self.DEFAULT_NOT_SPECIFIED)
 
-            contacts = vacancy.get("contacts", {}) or {}
+            contacts = self._object(vacancy.get("contacts"))
             employer_email = contacts.get("email") or self.DEFAULT_EMAIL
             phones = contacts.get("phones", []) or []
             employer_phone = (
@@ -153,7 +142,7 @@ class VacanciesParsingService:
             parsed_vacancy = {
                 "vacancy_id": vacancy_id,
                 "vacancy_name": vacancy.get("name", self.DEFAULT_NOT_SPECIFIED),
-                "location": vacancy.get("area", {}).get("name", self.DEFAULT_NOT_SPECIFIED),
+                "location": self._object(vacancy.get("area")).get("name", self.DEFAULT_NOT_SPECIFIED),
                 "status": self._get_vacancy_status_hh(vacancy=vacancy),
                 "vacancy_url": vacancy.get("alternate_url"),
                 "vacancy_source": self.VACANCY_SOURCES.get("hh"),
@@ -174,24 +163,15 @@ class VacanciesParsingService:
                 "social_protected": self.SOCIAL_PROTECTED,
             }
             parsed_vacancy = self._sanitize_vacancy(parsed_vacancy)
-            logger.info(
-                "✅ Вакансия hh.ru распарсена. ID: %s:\n%s",
-                vacancy_id,
-                pformat(parsed_vacancy)
-            )
+            logger.info("✅ Вакансия hh.ru распарсена. ID: %s", vacancy_id)
             return parsed_vacancy
         except Exception as error:
-            logger.exception(
-                "❌ Ошибка парсинга вакансии hh.ru. ID: %s. Детали: %s",
-                vacancy_id,
-                error
-            )
             raise VacancyParseError(
                 error_details="Ошибка при обработке данных вакансии.",
                 vacancy_id=vacancy_id,
                 employer_code=employer_code,
                 source="HH.ru API",
-            )
+            ) from error
 
     def parse_vacancies_tv(self, vacancies: list[dict], location: str) -> list[dict]:
         """
@@ -216,8 +196,9 @@ class VacanciesParsingService:
         pattern = rf"(?i)\b{location}\b"
 
         for vacancy_data in vacancies:
+            vacancy_id = employer_code = None
             try:
-                vacancy: dict = vacancy_data.get("vacancy", {})
+                vacancy: dict = self._object(vacancy_data.get("vacancy"))
 
                 vacancy_location = self._get_employer_location_tv(vacancy=vacancy)
                 
@@ -228,20 +209,19 @@ class VacanciesParsingService:
                 vacancy_id = vacancy.get("id")
 
                 experience = (
-                    vacancy.get("requirement", {})
+                    self._object(vacancy.get("requirement"))
                     .get("education", self.DEFAULT_NOT_SPECIFIED)
                 )
                 category = (
-                    vacancy.get("category", {}).get(
+                    self._object(vacancy.get("category")).get(
                         "specialisation", self.DEFAULT_NOT_SPECIFIED
                     )
                 )
                 raw_salary = vacancy.get("salary")
                 salary = str(raw_salary)[:295] if raw_salary is not None else self.DEFAULT_SALARY
-                employer_code = (
-                    vacancy.get("company", {}).get("companycode")
-                )
-                employer_name = vacancy.get("company", {}).get("name")
+                company = self._object(vacancy.get("company"))
+                employer_code = company.get("companycode")
+                employer_name = company.get("name")
 
                 parsed_vacancies.append(
                 self._sanitize_vacancy({
@@ -270,17 +250,12 @@ class VacanciesParsingService:
             )
             
             except Exception as error:
-                logger.exception(
-                    "❌ Ошибка парсинга списка вакансий trudvsem.ru. Населённый пункт: '%s'. Детали: %s",
-                    location,
-                    error
-                )
                 raise VacancyParseError(
                     error_details="Ошибка при обработке списка вакансий.",
                     vacancy_id=vacancy_id,
                     employer_code=employer_code,
                     source="trudvsem.ru API",
-                )
+                ) from error
 
         logger.info(
             "✅ Парсинг завершён (trudvsem.ru). Обработано вакансий: %d. Населённый пункт: '%s'.",
@@ -310,20 +285,20 @@ class VacanciesParsingService:
 
         parsed_vacancies = []
         for vacancy in vacancies:
+            vacancy_id = employer_code = None
             try:
                 vacancy_id = vacancy.get("id")
                 employer_code = (
-                    vacancy.get("employer", {})
+                    self._object(vacancy.get("employer"))
                     .get("id", self.DEFAULT_NOT_SPECIFIED)
                 )
                 experience_required = (
-                    vacancy.get("experience", {})
+                    self._object(vacancy.get("experience"))
                     .get("name", self.DEFAULT_NOT_SPECIFIED)
                 )
-                category = (
-                    vacancy.get("professional_roles", [{}])[self.FIRST_ELEMENT_LIST]
-                    .get("name", self.DEFAULT_NOT_SPECIFIED)
-                )
+                roles = vacancy.get("professional_roles") or []
+                role = self._object(roles[self.FIRST_ELEMENT_LIST]) if roles else {}
+                category = role.get("name", self.DEFAULT_NOT_SPECIFIED)
                 employment = (
                     vacancy.get("employment_form", {}).get("name", self.DEFAULT_NOT_SPECIFIED)
                     if isinstance(vacancy.get("employment_form"), dict)
@@ -334,7 +309,7 @@ class VacanciesParsingService:
                     ", ".join(wf.get("name", "") for wf in work_format_list if wf.get("name"))
                     or self.DEFAULT_NOT_SPECIFIED
                 )
-                contacts = vacancy.get("contacts") or {}
+                contacts = self._object(vacancy.get("contacts"))
                 employer_email = contacts.get("email") or self.DEFAULT_EMAIL
                 parsed_vacancies.append(
                     self._sanitize_vacancy({
@@ -364,17 +339,12 @@ class VacanciesParsingService:
                     })
                 )
             except Exception as error:
-                logger.exception(
-                    "❌ Ошибка парсинга списка вакансий hh.ru. Населённый пункт: '%s'. Детали: %s",
-                    location,
-                    error
-                )
                 raise VacancyParseError(
                     error_details="Ошибка при обработке списка вакансий.",
                     vacancy_id=vacancy_id,
                     employer_code=employer_code,
                     source="HH.ru API",
-                )
+                ) from error
         
         logger.info(
             "✅ Парсинг завершён (hh.ru). Обработано вакансий: %d. Населённый пункт: '%s'.",
@@ -383,6 +353,11 @@ class VacanciesParsingService:
         )
         return parsed_vacancies
     
+    @staticmethod
+    def _object(value: object) -> dict:
+        """Возвращает вложенный объект из ответа источника."""
+        return value if isinstance(value, dict) else {}
+
     @staticmethod
     def _sanitize_vacancy(vacancy: dict) -> dict:
         """Очищает строковые поля вакансии от символов, недопустимых в PostgreSQL."""
@@ -477,11 +452,11 @@ class VacanciesParsingService:
     def _get_employer_location_tv(self, vacancy: dict) -> str:
         """Извлекает местоположение работодателя из данных Trudvsem."""
         addresses = (
-            vacancy.get("addresses", {}).get("address", [])
+            self._object(vacancy.get("addresses")).get("address", [])
         )
 
         vacancy_location = (
-            (addresses[0] or {}).get("location")
+            self._object(addresses[0]).get("location")
             if addresses else self.DEFAULT_NOT_SPECIFIED
         ) or self.DEFAULT_NOT_SPECIFIED
 
@@ -497,7 +472,7 @@ class VacanciesParsingService:
 
     def _get_vacancy_salary_hh(self, vacancy: dict) -> str:
         """Форматирует информацию о заработной плате из данных hh.ru."""
-        salary_info = vacancy.get("salary") or {}
+        salary_info = self._object(vacancy.get("salary"))
         salary_from = salary_info.get("from")
         salary_to = salary_info.get("to")
 
@@ -522,19 +497,19 @@ class VacanciesParsingService:
             return self.DEFAULT_NOT_SPECIFIED
         return self._split_into_paragraphs(description)
 
-    def _get_employer_location_hh(self, vacancy: dict, location: str = "") ->str:
+    def _get_employer_location_hh(self, vacancy: dict, location: str = "") -> str:
         """Извлекает местоположение работодателя из данных hh.ru."""
-        address = vacancy.get("address", {}) or {}
+        address = self._object(vacancy.get("address"))
         employer_location = (
             address.get("raw") if address
-            else vacancy.get("area", {}).get("name", location)
+            else self._object(vacancy.get("area")).get("name", location)
         ) or self.DEFAULT_NOT_SPECIFIED
 
         return employer_location
 
     def _get_contact_phone_number_hh(self, vacancy: dict) -> str:
         """Извлекает контактный номер телефона из данных hh.ru."""
-        contacts = vacancy.get("contacts") or {}
+        contacts = self._object(vacancy.get("contacts"))
         phones = contacts.get("phones") or []
         if phones and phones[self.FIRST_ELEMENT_LIST].get("formatted"):
             employer_phone_number = phones[self.FIRST_ELEMENT_LIST]["formatted"]
@@ -545,7 +520,7 @@ class VacanciesParsingService:
     
     def _get_employer_name_hh(self, vacancy: dict) -> str:
         """Извлекает и очищает название работодателя из данных hh.ru."""
-        employer_name: str = vacancy.get("employer", {}).get("name", "")
+        employer_name: str = self._object(vacancy.get("employer")).get("name") or ""
         employer_name = (
             (
                 employer_name.replace("Job development", "").replace("(", "").replace(")", "")
@@ -556,7 +531,7 @@ class VacanciesParsingService:
     def _get_many_vacancies_description_hh(self, vacancy: dict) -> str:
         """Формирует краткое описание вакансии из данных hh.ru для списков."""
         description = ""
-        snippet: dict = vacancy.get("snippet", {})
+        snippet = self._object(vacancy.get("snippet"))
         if snippet.get("responsibility"):
             description += snippet["responsibility"]
         if snippet.get("requirement"):

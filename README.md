@@ -46,7 +46,7 @@ REST API для поиска вакансий: агрегирует данные
 | **ASGI-сервер** | Hypercorn / Uvicorn |
 | **База данных** | PostgreSQL 16 |
 | **ORM / миграции** | SQLAlchemy 2.0 (async) + Alembic |
-| **HTTP-клиент** | aiohttp |
+| **HTTP-клиент** | HTTPX |
 | **Административная панель** | sqladmin |
 | **Контейнеризация** | Docker + Docker Compose |
 | **Reverse proxy** | Nginx |
@@ -63,7 +63,7 @@ Endpoint  (FastAPI Router)
   └── Service  (бизнес-логика)
         ├── Repository  (доступ к данным, SQLAlchemy async)
         │     └── Database  (PostgreSQL)
-        └── External API Client  (aiohttp → hh.ru / trudvsem.ru / LLM)
+        └── External API Client  (HTTPX → hh.ru / trudvsem.ru / LLM)
 ```
 
 Все публичные эндпоинты версионированы: `/api/v1/`.
@@ -115,20 +115,23 @@ docker-compose down
 | Переменная | Обязательная | Описание |
 |---|:---:|---|
 | `POSTGRES_HOST` | ✅ | Хост PostgreSQL (`db` для Docker) |
+| `POSTGRES_PORT` | — | Порт PostgreSQL (5432 внутри Compose, 5435 с хоста) |
 | `POSTGRES_USER` | ✅ | Пользователь БД |
 | `POSTGRES_PASSWORD` | ✅ | Пароль БД |
-| `POSTGRES_DB` | ✅ | Имя базы данных |
+| `POSTGRES_NAME` | ✅ | Имя базы данных для FastAPI и Alembic |
+| `POSTGRES_DB` | ✅ | Имя базы при инициализации PostgreSQL в Compose, совпадает с `POSTGRES_NAME` |
 | `ACCESS_TOKEN_HH` | ✅ | OAuth-токен для API hh.ru |
 | `MASTER_API_KEY` | ✅ | Мастер-ключ для управления API-ключами |
 | `SECRET_KEY` | ✅ | Секрет сессий административной панели (≥ 32 символа) |
 | `ADMIN_LOGIN` | ✅ | Логин для входа в `/admin` |
 | `ADMIN_PASSWORD` | ✅ | Пароль для входа в `/admin` |
-| `LLM_API_KEY` | ☑️ | API-ключ LLM-провайдера (для AI-ассистента) |
-| `LLM_API_URL` | ☑️ | Базовый URL API LLM-провайдера |
-| `LLM_MODEL` | ☑️ | Название используемой LLM-модели |
+| `LLM_API_KEY` | ✅ | API-ключ LLM-провайдера |
+| `LLM_API_URL` | ✅ | URL эндпоинта Chat Completions провайдера |
+| `LLM_MODEL` | ✅ | Название используемой LLM-модели |
+| `LLM_JSON_MODE` | — | JSON-режим для анкет у совместимого провайдера, по умолчанию выключен |
 | `LOGGING_CONFIG_PATH` | — | Путь к конфигурации логирования (`logging.ini`) |
 
-> ☑️ — обязательно при использовании AI-ассистента «Вера»
+Параметры пула БД, HTTP-клиентов и повторных запросов перечислены в [`.env.example`](.env.example).
 
 ---
 
@@ -157,8 +160,9 @@ docker-compose down
 
 | Метод | Путь | Описание |
 |---|---|---|
-| `GET` | `/api/v1/regions/` | Список регионов РФ |
-| `GET` | `/api/v1/federal-districts/` | Список федеральных округов РФ |
+| `GET` | `/api/v1/regions/list` | Список регионов РФ |
+| `GET` | `/api/v1/regions/by-federal-districts` | Регионы по `federal_district_code` |
+| `GET` | `/api/v1/federal-districts/list` | Список федеральных округов РФ |
 
 ### AI-ассистент «Вера»
 
@@ -181,6 +185,7 @@ docker-compose down
 |---|---|---|
 | `POST` | `/api/v1/api-keys/create` | Создать новый API-ключ |
 | `POST` | `/api/v1/api-keys/deactivate` | Деактивировать API-ключ |
+| `GET` | `/api/v1/api-keys/list` | Посмотреть выданные API-ключи |
 
 > Полная интерактивная документация: [`/docs`](http://localhost:90/docs)
 
@@ -273,13 +278,12 @@ Content-Type: application/json
    → получить персонализированное письмо
 ```
 
-**Тело запроса для `by-questionnaire`:**
+Пример тела запроса для `by-questionnaire`. Опциональный `user_id` передаётся в query.
 ```json
 {
-  "user_id": "user_123",
   "answers": [
-    {"question": "Ваш опыт работы?", "answer": "5 лет в разработке на Python"},
-    {"question": "Почему эта вакансия?", "answer": "Хочу развиваться в AI-направлении"}
+    {"id": 1, "text": "Ваш опыт работы?", "answer": "5 лет в разработке на Python"},
+    {"id": 2, "text": "Почему эта вакансия?", "answer": "Хочу развиваться в AI-направлении"}
   ]
 }
 ```
@@ -330,7 +334,7 @@ Content-Type: application/json
 pip install -r requirements.txt
 
 # Запуск сервера
-hypercorn app.main:app --reload
+PYTHONPATH=app hypercorn app.main:app --reload
 # → http://127.0.0.1:8000
 ```
 

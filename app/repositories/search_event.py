@@ -1,7 +1,6 @@
 import logging
 
 from sqlalchemy import insert, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.search_event import SearchEvent
@@ -21,9 +20,9 @@ class SearchEventRepository:
             stmt = insert(SearchEvent).values(**data)
             await self.db_session.execute(stmt)
             await self.db_session.commit()
-        except (SQLAlchemyError, Exception) as error:
+        except Exception as error:
             await self.db_session.rollback()
-            logger.warning("⚠️ Не удалось сохранить событие поиска: %s", error)
+            logger.warning("⚠️ Не удалось сохранить событие поиска: %s.", type(error).__name__)
 
     async def get_last_error_flags(self, location: str) -> tuple[bool, bool]:
         """Возвращает флаги ошибок последнего события поиска по локации.
@@ -34,7 +33,7 @@ class SearchEventRepository:
             stmt = (
                 select(SearchEvent.error_hh, SearchEvent.error_tv)
                 .where(SearchEvent.location == location)
-                .order_by(SearchEvent.created_at.desc())
+                .order_by(SearchEvent.created_at.desc(), SearchEvent.id.desc())
                 .limit(1)
             )
             result = await self.db_session.execute(stmt)
@@ -42,6 +41,7 @@ class SearchEventRepository:
             if row is None:
                 return False, False
             return row.error_hh, row.error_tv
-        except (SQLAlchemyError, Exception) as error:
-            logger.warning("⚠️ Не удалось получить флаги ошибок последнего события поиска: %s", error)
+        except Exception as error:
+            await self.db_session.rollback()
+            logger.warning("⚠️ Не удалось получить флаги ошибок последнего события поиска: %s.", type(error).__name__)
             return False, False

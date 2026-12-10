@@ -12,7 +12,11 @@ class BaseVacancy(Base):
     """
     __abstract__ = True
 
-    id: Mapped[int] = mapped_column(primary_key=True, comment='Уникальный идентификатор записи')
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+        doc='Внутренний идентификатор записи.',
+        comment='Уникальный идентификатор записи',
+    )
     vacancy_id: Mapped[Optional[str]] = mapped_column(
         String(length=300),
         nullable=False,
@@ -97,9 +101,9 @@ class BaseVacancy(Base):
         doc='Контактное лицо.',
         comment='ФИО контактного лица работодателя'
     )
-    employment: Mapped[Optional[str]] = mapped_column(
+    employment: Mapped[str] = mapped_column(
         Text,
-        nullable=True,
+        nullable=False,
         doc='Тип занятости.',
         comment='Тип занятости (например, "Полная", "Частичная", "Проектная")'
     )

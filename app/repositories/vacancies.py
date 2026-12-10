@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy import Result, delete, func, insert, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from db.models.vacancies import Vacancies
 from exceptions.repositories import VacanciesRepositoryError
@@ -14,30 +15,32 @@ logger = logging.getLogger(__name__)
 class VacanciesRepository:
     """Репозиторий для работы с вакансиями в базе данных."""
 
+    SAVE_BATCH_SIZE = 1000
+
     def __init__(self, db_session: AsyncSession):
         self.db_session = db_session
 
-    async def delete_vacancies_by_location(self, location: str) -> None:
-        """Удаляет все вакансии в указанном населенном пункте."""
-        try:
-            stmt = delete(Vacancies).where(Vacancies.location == location)
-            await self.db_session.execute(statement=stmt)
-            await self.db_session.commit()
-        except (SQLAlchemyError, Exception) as error:
-            await self.db_session.rollback()
-            raise VacanciesRepositoryError(
-                error_details=f"Ошибка при удалении вакансий. Населённый пункт: {location}."
-            ) from error
+    async def replace_vacancies_by_location(self, location: str, vacancies: list[dict]) -> None:
+        """Атомарно заменяет выдачу для локации, включая пустую выдачу.
 
-    SAVE_BATCH_SIZE = 1000
+        Args:
+            location: Населённый пункт.
+            vacancies: Новые данные вакансий для этого населённого пункта.
 
-    async def save_vacancies(self, vacancies: list[dict]) -> None:
-        """Сохраняет список вакансий в базе данных."""
+        Raises:
+            VacanciesRepositoryError: Если выдачу не удалось сохранить.
+        """
         total = len(vacancies)
         total_batches = (total + self.SAVE_BATCH_SIZE - 1) // self.SAVE_BATCH_SIZE
-        logger.info("💾 Начало сохранения вакансий. Всего: %d, батчей: %d.", total, total_batches)
-
         try:
+            # Блокируем обновления даже для локаций, у которых пока нет строк.
+            await self.db_session.execute(
+                select(func.pg_advisory_xact_lock(func.hashtext(Vacancies.__tablename__), func.hashtext(location)))
+            )
+            await self.db_session.execute(delete(Vacancies).where(Vacancies.location == location))
+
+            # Транзакция могла начаться до сетевых запросов, поэтому берём время записи.
+            updated_at = func.statement_timestamp()
             for i in range(0, total, self.SAVE_BATCH_SIZE):
                 batch = vacancies[i:i + self.SAVE_BATCH_SIZE]
                 batch_num = i // self.SAVE_BATCH_SIZE + 1
@@ -46,32 +49,41 @@ class VacanciesRepository:
                     batch_num, total_batches, i + 1, i + len(batch),
                 )
                 try:
-                    stmt = insert(table=Vacancies).values(batch)
+                    stmt = insert(Vacancies).values([
+                        {**vacancy, "updated_at": updated_at} for vacancy in batch
+                    ])
                     await self.db_session.execute(statement=stmt)
-                except (SQLAlchemyError, Exception) as error:
-                    await self.db_session.rollback()
+                except SQLAlchemyError as error:
                     logger.error(
-                        "❌ Ошибка в батче #%d/%d (вакансии %d–%d). Детали: %s",
-                        batch_num, total_batches, i + 1, i + len(batch), error, exc_info=True,
+                        "❌ Не удалось сохранить батч вакансий %d/%d. Населённый пункт: %s.",
+                        batch_num, total_batches, location,
                     )
                     raise VacanciesRepositoryError(
                         error_details=f"Ошибка при сохранении батча #{batch_num}."
                     ) from error
 
             await self.db_session.commit()
-            logger.info("✅ Вакансии сохранены. Всего записей: %d.", total)
-
         except VacanciesRepositoryError:
-            raise
-        except (SQLAlchemyError, Exception) as error:
             await self.db_session.rollback()
-            logger.error(
-                "❌ Ошибка при коммите. Всего вакансий: %d. Детали: %s",
-                total, error, exc_info=True,
-            )
+            raise
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise VacanciesRepositoryError(
-                error_details="Ошибка при сохранении вакансий."
+                error_details=f"Ошибка при обновлении вакансий. Населённый пункт: {location}."
             ) from error
+
+        logger.info("✅ Вакансии обновлены. Населённый пункт: %s, записей: %d.", location, total)
+
+    @staticmethod
+    def _vacancy_filters(location: str, keyword: str | None, source: str | None) -> list[ColumnElement[bool]]:
+        """Возвращает общие фильтры выдачи и её счётчиков."""
+        filters = [Vacancies.location == location]
+        if source:
+            filters.append(Vacancies.vacancy_source == source)
+        if keyword:
+            pattern = f"%{keyword}%"
+            filters.append(or_(Vacancies.vacancy_name.ilike(pattern), Vacancies.description.ilike(pattern)))
+        return filters
 
     async def get_vacancies(
         self,
@@ -83,21 +95,18 @@ class VacanciesRepository:
     ) -> list[Vacancies]:
         """Возвращает список вакансий в указанном населенном пункте."""
         try:
-            stmt = select(Vacancies).where(Vacancies.location == location)
-            if source:
-                stmt = stmt.where(Vacancies.vacancy_source == source)
-            if keyword:
-                stmt = stmt.where(
-                    or_(
-                        Vacancies.vacancy_name.ilike(f"%{keyword}%"),
-                        Vacancies.description.ilike(f"%{keyword}%"),
-                    )
-                )
-            stmt = stmt.offset((page - 1) * page_size).limit(page_size)
+            stmt = (
+                select(Vacancies)
+                .where(*self._vacancy_filters(location, keyword, source))
+                .order_by(Vacancies.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
             result: Result = await self.db_session.execute(statement=stmt)
             vacancies: list[Vacancies] = result.scalars().all()
             return vacancies
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise VacanciesRepositoryError(
                 error_details=f"Ошибка при получении вакансий. Населённый пункт: {location}."
             ) from error
@@ -123,37 +132,10 @@ class VacanciesRepository:
                 )
 
             return vacancies[0]
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise VacanciesRepositoryError(
                 error_details=f"Ошибка при получении вакансии. ID вакансии: {vacancy_id}."
-            ) from error
-
-    async def get_count_vacancies(
-        self,
-        location: str,
-        keyword: str | None = None,
-        source: str | None = None,
-    ) -> int:
-        """Возвращает количество вакансий в указанном населенном пункте."""
-        try:
-            stmt = select(func.count()).select_from(Vacancies).where(
-                Vacancies.location == location
-            )
-            if source:
-                stmt = stmt.where(Vacancies.vacancy_source == source)
-            if keyword:
-                stmt = stmt.where(
-                    or_(
-                        Vacancies.vacancy_name.ilike(f"%{keyword}%"),
-                        Vacancies.description.ilike(f"%{keyword}%"),
-                    )
-                )
-            result: Result = await self.db_session.execute(statement=stmt)
-            count: int = result.scalar_one()
-            return count
-        except (SQLAlchemyError, Exception) as error:
-            raise VacanciesRepositoryError(
-                error_details=f"Ошибка при подсчёте вакансий. Населённый пункт: {location}."
             ) from error
 
     async def get_count_vacancies_by_source(
@@ -166,21 +148,13 @@ class VacanciesRepository:
         try:
             stmt = (
                 select(Vacancies.vacancy_source, func.count())
-                .where(Vacancies.location == location)
+                .where(*self._vacancy_filters(location, keyword, source))
+                .group_by(Vacancies.vacancy_source)
             )
-            if source:
-                stmt = stmt.where(Vacancies.vacancy_source == source)
-            if keyword:
-                stmt = stmt.where(
-                    or_(
-                        Vacancies.vacancy_name.ilike(f"%{keyword}%"),
-                        Vacancies.description.ilike(f"%{keyword}%"),
-                    )
-                )
-            stmt = stmt.group_by(Vacancies.vacancy_source)
             result: Result = await self.db_session.execute(statement=stmt)
             return {row[0]: row[1] for row in result.all()}
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise VacanciesRepositoryError(
                 error_details=f"Ошибка при подсчёте вакансий по источникам. Населённый пункт: {location}."
             ) from error
@@ -191,7 +165,8 @@ class VacanciesRepository:
             stmt = select(func.max(Vacancies.updated_at)).where(Vacancies.location == location)
             result: Result = await self.db_session.execute(statement=stmt)
             return result.scalar_one_or_none()
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise VacanciesRepositoryError(
                 error_details=f"Ошибка при получении времени обновления вакансий. Населённый пункт: {location}."
             ) from error

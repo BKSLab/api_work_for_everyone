@@ -1,5 +1,3 @@
-from typing import Optional
-
 from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,8 +15,12 @@ class Region(Base):
         'comment': 'Справочник регионов РФ'
     })
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[Optional[str]] = mapped_column(
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+        doc='Внутренний идентификатор региона.',
+        comment='Уникальный идентификатор региона.',
+    )
+    name: Mapped[str] = mapped_column(
         String(length=100),
         unique=True,
         nullable=False,
@@ -47,7 +49,7 @@ class Region(Base):
 
     def __repr__(self) -> str:
         return (
-            f'<Region(name={self.name}, '
+            f'<Region(id={self.id}, name={self.name!r}, '
             f'code_tv={self.code_tv}, '
             f'code_hh={self.code_hh})>'
         )

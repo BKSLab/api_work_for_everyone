@@ -41,10 +41,10 @@ logger = logging.getLogger(__name__)
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing region data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных регионов. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -75,6 +75,9 @@ async def list_regions(region_service: RegionServiceDep) -> list[RegionSchema]:
 
     Returns:
         Полный список всех регионов.
+
+    Raises:
+        HTTPException: Если данные регионов недоступны.
     """
     logger.info("🚀 Запрос GET /regions/list.")
     try:
@@ -129,10 +132,10 @@ async def list_regions(region_service: RegionServiceDep) -> list[RegionSchema]:
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -140,7 +143,7 @@ async def list_regions(region_service: RegionServiceDep) -> list[RegionSchema]:
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -148,7 +151,7 @@ async def list_regions(region_service: RegionServiceDep) -> list[RegionSchema]:
             "description": "Регионы в заданном федеральном округе не найдены.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Regions for federal district '99' not found."}
+                    "example": {"detail": "Регионы в федеральном округе с кодом 'UNKNOWN' не найдены."}
                 }
             },
         },
@@ -156,7 +159,7 @@ async def list_regions(region_service: RegionServiceDep) -> list[RegionSchema]:
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing region data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных регионов. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -179,7 +182,10 @@ async def list_regions_by_federal_district(
         federal_district_code: Код федерального округа.
 
     Returns:
-        Cписок регионов в заданном федеральном округе.
+        Список регионов в заданном федеральном округе.
+
+    Raises:
+        HTTPException: Если округ не найден или данные регионов недоступны.
     """
     logger.info(
         "🚀 Запрос GET /regions/by-federal-districts. Код округа: %s.",

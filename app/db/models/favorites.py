@@ -26,6 +26,7 @@ class FavoriteVacancies(BaseVacancy):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+        doc='Метка времени обновления снимка избранной вакансии.',
         comment='Дата последнего обновления данных вакансии из источника'
     )
 

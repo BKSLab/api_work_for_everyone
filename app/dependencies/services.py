@@ -2,7 +2,6 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from core.settings import Settings, get_settings
 from dependencies.clients import HHClientDep, LlmClientDep, TVClientDep
 from dependencies.repositories import (
     ApiKeyRepositoryDep,
@@ -13,6 +12,7 @@ from dependencies.repositories import (
     SearchEventRepositoryDep,
     VacanciesRepositoryDep,
 )
+from dependencies.settings import SettingsDep
 from services.api_keys import ApiKeyService
 from services.parsing_vacancies import VacanciesParsingService
 from services.regions import RegionService
@@ -90,7 +90,7 @@ VacanciesServiceDep = Annotated[
 
 async def get_api_key_service(
     api_key_repository: ApiKeyRepositoryDep,
-    settings: Settings = Depends(get_settings),
+    settings: SettingsDep,
 ) -> ApiKeyService:
     """Фабрика для создания экземпляра сервиса работы с API-ключами."""
     return ApiKeyService(

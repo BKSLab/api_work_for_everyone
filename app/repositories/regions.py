@@ -1,6 +1,7 @@
 import logging
 
-from sqlalchemy import Result, insert, select
+from sqlalchemy import Result, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,19 +25,21 @@ class RegionRepository:
             result: Result = await self.db_session.execute(statement=data)
             regions: list[Region] = result.scalars().all()
             return regions
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise RegionRepositoryError(
                 error_details="Ошибка при получении списка регионов."
             ) from error
 
-    async def get_federal_districts_all_data(self) -> list[Region]:
+    async def get_federal_districts_all_data(self) -> list[FederalDistricts]:
         """Возвращает полный список федеральных округов."""
         try:
             data = select(FederalDistricts)
             result: Result = await self.db_session.execute(statement=data)
             regions: list[FederalDistricts] = result.scalars().all()
             return regions
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise RegionRepositoryError(
                 error_details="Ошибка при получении списка федеральных округов."
             ) from error
@@ -50,7 +53,8 @@ class RegionRepository:
             result: Result = await self.db_session.execute(statement=data)
             regions: list[Region] = result.scalars().all()
             return regions
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise RegionRepositoryError(
                 error_details=(
                     f"Ошибка при получении регионов федерального округа. "
@@ -58,41 +62,48 @@ class RegionRepository:
                 )
             ) from error
 
-    async def get_region_data(self, region_code_tv) -> Region | None:
+    async def get_region_data(self, region_code_tv: str) -> Region | None:
         """Возвращает данные одного региона."""
         try:
             data = select(Region).where(
                 Region.code_tv == region_code_tv
             )
             result: Result = await self.db_session.execute(statement=data)
-            regions: Region = result.scalars().one_or_none()
+            regions: Region | None = result.scalars().one_or_none()
             return regions
-        except (SQLAlchemyError, Exception) as error:
+        except SQLAlchemyError as error:
+            await self.db_session.rollback()
             raise RegionRepositoryError(
                 error_details=f"Ошибка при получении данных региона. Код региона: {region_code_tv}."
             ) from error
 
     async def add_regions_data(self, region_data: list[dict]) -> None:
-        """Сохраняет данные о регионах при старте приложения."""
+        """Добавляет недостающие регионы при старте приложения."""
+        if not region_data:
+            return
+
         try:
-            data = insert(table=Region).values(region_data)
+            data = insert(Region).values(region_data).on_conflict_do_nothing()
             await self.db_session.execute(statement=data)
             await self.db_session.commit()
-            logger.info("💾 Сохранено %d регионов.", len(region_data))
-        except (SQLAlchemyError, Exception) as error:
+            logger.info("💾 Загрузка справочника регионов завершена.")
+        except SQLAlchemyError as error:
             await self.db_session.rollback()
             raise RegionRepositoryError(
                 error_details="Ошибка при сохранении регионов в базу данных."
             ) from error
 
     async def add_federal_districts_data(self, federal_districts_data: list[dict]) -> None:
-        """Сохраняет данные о федеральных округах при старте приложения."""
+        """Добавляет недостающие федеральные округа при старте приложения."""
+        if not federal_districts_data:
+            return
+
         try:
-            data = insert(table=FederalDistricts).values(federal_districts_data)
+            data = insert(FederalDistricts).values(federal_districts_data).on_conflict_do_nothing()
             await self.db_session.execute(statement=data)
             await self.db_session.commit()
-            logger.info("💾 Сохранено %d федеральных округов.", len(federal_districts_data))
-        except (SQLAlchemyError, Exception) as error:
+            logger.info("💾 Загрузка справочника федеральных округов завершена.")
+        except SQLAlchemyError as error:
             await self.db_session.rollback()
             raise RegionRepositoryError(
                 error_details="Ошибка при сохранении федеральных округов в базу данных."

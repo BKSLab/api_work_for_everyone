@@ -37,10 +37,10 @@ logger = logging.getLogger(__name__)
             },
         },
         401: {
-            "description": "API-ключ отсутствует или невалиден.",
+            "description": "API-ключ недействителен.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "Invalid API key."}
+                    "example": {"detail": "API-ключ отсутствует или недействителен."}
                 }
             },
         },
@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
             "description": "API-ключ просрочен или деактивирован.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "API key has expired."}
+                    "example": {"detail": "API-ключ с префиксом 'wfe_a1b2c3d4' истёк."}
                 }
             },
         },
@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
             "description": "Внутренняя ошибка сервера.",
             "content": {
                 "application/json": {
-                    "example": {"detail": "A database error occurred while processing region data."}
+                    "example": {"detail": "Ошибка базы данных при обработке данных регионов. Подробности: Не удалось выполнить запрос."}
                 }
             },
         },
@@ -71,6 +71,9 @@ async def list_federal_districts(region_service: RegionServiceDep) -> list[Feder
 
     Returns:
         Полный список всех федеральных округов.
+
+    Raises:
+        HTTPException: Если данные федеральных округов недоступны.
     """
     logger.info("🚀 Запрос GET /federal-districts/list.")
     try:

@@ -8,12 +8,10 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-settings = get_settings()
+database_url = get_settings().db.url_connect
 
 
 config = context.config
-
-config.set_main_option("sqlalchemy.url", settings.db.url_connect)
 
 
 if config.config_file_name is not None:
@@ -35,9 +33,8 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
     context.configure(
-        url=url,
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -63,6 +60,7 @@ async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
+        url=database_url,
         poolclass=pool.NullPool,
     )
 

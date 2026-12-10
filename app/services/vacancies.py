@@ -10,13 +10,13 @@ from pydantic import ValidationError
 from clients.hh_api_client import HHClient
 from clients.tv_api_client import TVClient
 from db.models.favorites import FavoriteVacancies
-from db.models.vacancies import Vacancies
 from exceptions.api_clients import HHAPIRequestError, TVAPIRequestError
 from exceptions.parsing_vacancies import VacancyParseError
 from exceptions.regions import LocationValidationError
 from exceptions.services import VacanciesServiceError
 from exceptions.vacancies import (
     VacanciesNotFoundError,
+    VacancyAlreadyInFavoritesError,
     VacancyNotFoundError,
 )
 from repositories.assistant_session import AssistantSessionRepository
@@ -26,6 +26,7 @@ from repositories.search_event import SearchEventRepository
 from repositories.vacancies import VacanciesRepository
 from schemas.vacancies import (
     FavoriteVacanciesListSchema,
+    VacanciesInfoSchema,
     VacanciesListSchema,
     VacancySchema,
 )
@@ -69,6 +70,23 @@ class VacanciesService:
         self.vacancies_parser = vacancies_parser
         self.vacancy_ai_assistant = vacancy_ai_assistant
         self.semaphore = asyncio.Semaphore(self.SEMAPHORE_LIMIT)
+
+    async def search_and_download_vacancies(self, location: str, region_code: str) -> VacanciesInfoSchema:
+        """Проверяет населённый пункт и регион, затем запускает поиск вакансий.
+
+        Args:
+            location: Наименование населённого пункта.
+            region_code: Код региона.
+
+        Returns:
+            Счётчики и флаги ошибок поиска по источникам.
+        """
+        validated = await self.validation_and_get_region_data(location=location, region_code=region_code)
+        vacancies_info = await self.get_vacancies_info(
+            location=validated["location"],
+            region_data=validated["region_data"],
+        )
+        return VacanciesInfoSchema.model_validate(vacancies_info)
 
     async def validation_and_get_region_data(self, location: str, region_code: str) -> dict:
         """
@@ -163,10 +181,8 @@ class VacanciesService:
                 "✅ Вакансии по локации '%s' свежие (<%dч). Возвращаем из БД.",
                 location, self.VACANCIES_TTL_HOURS
             )
-            total, counts_by_source = await asyncio.gather(
-                self.vacancies_repository.get_count_vacancies(location=location),
-                self.vacancies_repository.get_count_vacancies_by_source(location=location),
-            )
+            counts_by_source = await self.vacancies_repository.get_count_vacancies_by_source(location=location)
+            total = sum(counts_by_source.values())
             await self.search_event_repository.save_event({
                 "location": location,
                 "region_name": region_name,
@@ -203,10 +219,9 @@ class VacanciesService:
                 error_details="Не удалось получить данные вакансий ни из одного источника."
             )
 
-        await self._save_vacancies_data(
-            all_vacancies_count=all_vacancies_count,
+        await self.vacancies_repository.replace_vacancies_by_location(
             location=location,
-            vacancies=api_vacancies_response.get("vacancies"),
+            vacancies=api_vacancies_response["vacancies"],
         )
 
         await self.search_event_repository.save_event({
@@ -260,14 +275,10 @@ class VacanciesService:
             location, page, page_size, keyword, source
         )
 
-        total, counts_by_source = await asyncio.gather(
-            self.vacancies_repository.get_count_vacancies(
-                location=location, keyword=keyword, source=source
-            ),
-            self.vacancies_repository.get_count_vacancies_by_source(
-                location=location, keyword=keyword, source=source
-            ),
+        counts_by_source = await self.vacancies_repository.get_count_vacancies_by_source(
+            location=location, keyword=keyword, source=source,
         )
+        total = sum(counts_by_source.values())
         if total == 0:
             items = []
         else:
@@ -389,9 +400,9 @@ class VacanciesService:
                 vacancy_id, error
             )
 
-        await self.favorites_repository.add_vacancy(
-            favorite_data={"user_id": user_id, **vacancy_dict}
-        )
+        favorite_data = {"user_id": user_id, **vacancy_dict}
+        if not await self.favorites_repository.add_vacancy(favorite_data=favorite_data):
+            raise VacancyAlreadyInFavoritesError(favorite_data=favorite_data)
 
         await self.favorite_event_repository.save_event({
             "user_id": user_id,
@@ -421,31 +432,19 @@ class VacanciesService:
             "🗑️ Запрос на удаление вакансии из избранного. ID вакансии: %s, ID пользователя: %s",
             vacancy_id, user_id
         )
-        favorite = await self.favorites_repository.get_vacancy_by_id(
-            vacancy_id=vacancy_id, user_id=user_id
-        )
-        delete_result = await self.favorites_repository.delete_vacancy(
-            user_id=user_id, vacancy_id=vacancy_id,
-        )
-        if not delete_result:
+        favorite = await self.favorites_repository.delete_vacancy(vacancy_id=vacancy_id, user_id=user_id)
+        if favorite is None:
             raise VacancyNotFoundError(
                 vacancy_id=vacancy_id,
                 error_details="Указанная вакансия не найдена в избранном пользователя."
             )
 
-        if favorite:
-            await self.favorite_event_repository.save_event({
-                "user_id": user_id,
-                "vacancy_id": vacancy_id,
-                "action": "remove",
-                "vacancy_name": favorite.vacancy_name,
-                "employer_name": favorite.employer_name,
-                "vacancy_source": favorite.vacancy_source,
-                "location": favorite.location,
-                "category": favorite.category,
-                "salary": favorite.salary,
-                "description": favorite.description,
-            })
+        await self.favorite_event_repository.save_event({
+            "user_id": user_id,
+            "vacancy_id": vacancy_id,
+            "action": "remove",
+            **favorite,
+        })
 
     async def get_user_favorites(self, user_id: str, page: int, page_size: int) -> FavoriteVacanciesListSchema:
         """
@@ -963,33 +962,6 @@ class VacanciesService:
 
         return {"vacancies": vacancies, "vacancies_count": len(vacancies_raw)}
 
-    async def _save_vacancies_data(
-        self,
-        all_vacancies_count: int,
-        location: str,
-        vacancies: list[dict]
-    ) -> None:
-        """Сохраняет данные о вакансиях в БД, предварительно удаляя старые."""
-        logger.info("💾 Обновление вакансий в БД. Населённый пункт: '%s'.", location)
-
-        await self.vacancies_repository.delete_vacancies_by_location(
-            location=location
-        )
-
-        if all_vacancies_count > 0:
-            await self.vacancies_repository.save_vacancies(
-                vacancies=vacancies
-            )
-            logger.info(
-                "✅ Вакансии сохранены в БД: %d записей. Населённый пункт: '%s'.",
-                all_vacancies_count, location
-            )
-        else:
-            logger.info(
-                "💾 Вакансии в БД обновлены: новых записей нет, старые удалены. Населённый пункт: '%s'.",
-                location
-            )
-
     # Блок приватных методов для запроса информации по отдельной вакансии
     async def _get_vacancy_by_id_from_favorites(
             self,
@@ -1069,12 +1041,12 @@ class VacanciesService:
                 "⚠️ Вакансия не найдена во внешнем источнике. ID: %s. Обновляем статус.",
                 vacancy_id
             )
+            result = VacancySchema.model_validate(vacancy_raw)
             await self.favorites_repository.update_vacancy(
                 vacancy_id=vacancy_raw.vacancy_id,
                 user_id=vacancy_raw.user_id,
                 data={"status": self.FLAG_VACANCY_NOT_FOUND},
             )
-            result = VacancySchema.model_validate(vacancy_raw)
             result.status = self.FLAG_VACANCY_NOT_FOUND
             result.is_favorite = True
             return result
@@ -1163,7 +1135,7 @@ class VacanciesService:
             vacancy=vacancy_raw
         )
 
-    async def _get_vacancy_by_id(self, vacancy_id: str) -> Vacancies:
+    async def _get_vacancy_by_id(self, vacancy_id: str) -> VacancySchema:
         """Возвращает данные вакансии из БД по ее ID."""
         vacancy_raw = await self.vacancies_repository.get_vacancy_by_id(
             vacancy_id=vacancy_id
@@ -1183,13 +1155,11 @@ class VacanciesService:
                 error_details="Ошибка валидации данных вакансии."
             ) from error
 
-    async def _fetch_one_favorite_vacancy(self, vacancy: FavoriteVacancies) -> dict:
+    async def _fetch_one_favorite_vacancy(self, vacancy: FavoriteVacancies) -> tuple[dict, dict | None]:
         """
-        Асинхронно получает детальную информацию по одной вакансии с TTL-логикой.
+        Возвращает данные вакансии для ответа и изменения для сохранения.
 
-        Если данные свежие (< FAVORITES_TTL_HOURS) — возвращает snapshot из БД.
-        Если устарели — обновляет через внешний API и сохраняет в БД.
-        При ошибке API возвращает snapshot, не ломая список.
+        Для свежей записи и при сбое источника использует сохранённый снимок.
         """
         async with self.semaphore:
             ttl_threshold = datetime.now(timezone.utc) - timedelta(hours=self.FAVORITES_TTL_HOURS)
@@ -1204,7 +1174,7 @@ class VacanciesService:
                 )
                 result = VacancySchema.model_validate(vacancy).model_dump()
                 result["is_favorite"] = True
-                return result
+                return result, None
 
             logger.info(
                 "🔄 Избранная вакансия устарела (>24h). ID: %s. Запрашиваем из источника.",
@@ -1218,28 +1188,17 @@ class VacanciesService:
                 )
 
                 update_data = {k: v for k, v in vacancy_data.items() if k != "is_favorite"}
-                await self.favorites_repository.update_vacancy(
-                    vacancy_id=vacancy.vacancy_id,
-                    user_id=vacancy.user_id,
-                    data=update_data,
-                )
-                vacancy_data["is_favorite"] = True
-                return vacancy_data
+                return {**vacancy_data, "is_favorite": True}, update_data
 
             except VacancyNotFoundError:
                 logger.warning(
                     "⚠️ Вакансия не найдена во внешнем источнике. ID: %s. Обновляем статус.",
                     vacancy.vacancy_id
                 )
-                await self.favorites_repository.update_vacancy(
-                    vacancy_id=vacancy.vacancy_id,
-                    user_id=vacancy.user_id,
-                    data={"status": self.FLAG_VACANCY_NOT_FOUND},
-                )
                 vacancy_dict = VacancySchema.model_validate(vacancy).model_dump()
                 vacancy_dict["status"] = self.FLAG_VACANCY_NOT_FOUND
                 vacancy_dict["is_favorite"] = True
-                return vacancy_dict
+                return vacancy_dict, {"status": self.FLAG_VACANCY_NOT_FOUND}
 
             except (HHAPIRequestError, TVAPIRequestError) as error:
                 logger.error(
@@ -1248,11 +1207,11 @@ class VacanciesService:
                 )
                 result = VacancySchema.model_validate(vacancy).model_dump()
                 result["is_favorite"] = True
-                return result
+                return result, None
 
     async def _compile_enriched_favorite_vacancies(
         self, vacancies_raw: list[FavoriteVacancies]
-    ) -> list:
+    ) -> list[dict]:
         """
         Обогащает список избранных вакансий актуальными данными из внешних API,
         используя семафор для ограничения одновременных запросов.
@@ -1260,6 +1219,15 @@ class VacanciesService:
         logger.info("⚡ Обогащение данных избранных вакансий из внешних API.")
 
         tasks = [self._fetch_one_favorite_vacancy(vacancy) for vacancy in vacancies_raw]
-        compiled_vacancies = await asyncio.gather(*tasks)
+        enriched_vacancies = await asyncio.gather(*tasks)
 
-        return compiled_vacancies
+        # У страницы одна сессия БД. Записи выполняются после завершения всех HTTP-запросов.
+        for vacancy, (_, update_data) in zip(vacancies_raw, enriched_vacancies, strict=True):
+            if update_data is not None:
+                await self.favorites_repository.update_vacancy(
+                    vacancy_id=vacancy.vacancy_id,
+                    user_id=vacancy.user_id,
+                    data=update_data,
+                )
+
+        return [vacancy_data for vacancy_data, _ in enriched_vacancies]

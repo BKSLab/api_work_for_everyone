@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from db.models.federal_districts import FederalDistricts
 from db.models.regions import Region
 from exceptions.regions import (
     RegionDataLoadError,
@@ -26,10 +27,10 @@ class RegionService:
     REGIONS_FILE = Path(__file__).parent.parent / "utils" / "data_region" / "regions.json"
     FEDERAL_DISTRICTS_FILE = Path(__file__).parent.parent / "utils" / "data_region" / "federal_districts.json"
 
-    def __init__(self, region_repository: RegionRepository):
+    def __init__(self, region_repository: RegionRepository) -> None:
         self.region_repository = region_repository
 
-    async def _check_region_data(self, region_data: list[Region]) -> bool:
+    def _check_region_data(self, region_data: list[Region]) -> bool:
         """Проверяет, что список регионов не пуст и содержит ожидаемое количество записей."""
         if not region_data or len(region_data) != self.EXPECTED_REGIONS_COUNT:
             logger.error(
@@ -40,7 +41,7 @@ class RegionService:
             return False
         return True
 
-    async def _check_federal_districts_data(self, federal_districts_data: list[Region]) -> bool:
+    def _check_federal_districts_data(self, federal_districts_data: list[FederalDistricts]) -> bool:
         """Проверяет, что список федеральных округов не пуст и содержит ожидаемое количество записей."""
         if not federal_districts_data or len(federal_districts_data) != self.EXPECTED_FD_COUNT:
             logger.error(
@@ -54,12 +55,12 @@ class RegionService:
     async def _is_region_data_present(self) -> bool:
         """Проверяет наличие и корректность данных о регионах в базе данных."""
         region_data = await self.region_repository.get_regions_all_data()
-        return await self._check_region_data(region_data=region_data)
+        return self._check_region_data(region_data=region_data)
 
     async def _is_federal_districts_data_present(self) -> bool:
         """Проверяет наличие и корректность данных о федеральных округах в базе данных."""
         federal_districts_data = await self.region_repository.get_federal_districts_all_data()
-        return await self._check_federal_districts_data(
+        return self._check_federal_districts_data(
             federal_districts_data=federal_districts_data
         )
 
@@ -209,7 +210,7 @@ class RegionService:
             logger.info("✅ Данные регионов уже загружены в базу данных.")
             return
 
-        region_data = self._read_file_data_regions()
+        region_data = await asyncio.to_thread(self._read_file_data_regions)
         await self.region_repository.add_regions_data(region_data=region_data)
 
         if not await self._is_region_data_present():
@@ -233,7 +234,7 @@ class RegionService:
             logger.info("✅ Данные федеральных округов уже загружены в базу данных.")
             return
 
-        federal_districts_data = self._read_file_data_federal_districts()
+        federal_districts_data = await asyncio.to_thread(self._read_file_data_federal_districts)
         await self.region_repository.add_federal_districts_data(
             federal_districts_data=federal_districts_data
         )
@@ -245,7 +246,7 @@ class RegionService:
         logger.info("✅ Данные федеральных округов успешно загружены в базу данных.")
 
     async def initialize_region_data(self) -> None:
-        """Параллельная проверка и предварительная загрузка данных о регионах и федеральных округах."""
+        """Проверяет и при необходимости загружает регионы и округа."""
         logger.info("🚀 Запуск проверки и загрузки данных регионов и федеральных округов...")
 
         # Запускаем задачи последовательно, чтобы избежать состояния гонки в сессии БД
