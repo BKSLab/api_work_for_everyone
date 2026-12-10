@@ -12,6 +12,7 @@ def test_postgres_url_preserves_legacy_port_and_options():
     settings = DBSettings(
         _env_file=None,
         postgres_host='localhost:5435',
+        postgres_port=None,
         postgres_user='fixture',
         postgres_password='dummy%40password',
         postgres_name='jobs?ssl=require',
