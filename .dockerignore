@@ -1,0 +1,8 @@
+# .dockerignore
+venv
+.git
+.env
+.env.*
+!.env.example
+.db
+db.sqlite3.
