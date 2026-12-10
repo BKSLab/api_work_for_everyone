@@ -23,6 +23,8 @@ services:
     container_name: api_service_main
     build: .
     env_file: .env
+    environment:
+      HH_FALLBACK_IP: ${HH_FALLBACK_IP-185.129.102.30}
     restart: on-failure
     command: bash entrypoint.sh
     ports:

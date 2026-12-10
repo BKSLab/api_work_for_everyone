@@ -29,17 +29,36 @@ class HHClient:
         self._semaphore = asyncio.Semaphore(settings.hh_max_concurrent_requests)
         self.max_retries = settings.hh_max_retries
         self.retry_delay = settings.hh_retry_delay
+        self.fallback_ip = settings.hh_fallback_ip
+        timeouts = httpx_client.timeout.as_dict()
+        if self.fallback_ip is not None:
+            timeouts["connect"] = settings.hh_connect_timeout
+        self.timeout = httpx.Timeout(**timeouts)
+
+    async def _get(self, url: str, params: dict | None) -> httpx.Response:
+        """Использует резервный адрес при сетевой ошибке запроса к hh.ru."""
+        address = httpx.URL(url)
+        try:
+            return await self.httpx_client.get(
+                address, headers=self.headers, params=params, timeout=self.timeout,
+            )
+        except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as error:
+            if self.fallback_ip is None or address.host != "api.hh.ru" or address.scheme != "https":
+                raise
+            logger.warning("⚠️ Ошибка соединения с hh.ru (%s). Используется резервный IP.", type(error).__name__)
+            return await self.httpx_client.get(
+                address.copy_with(host=str(self.fallback_ip)),
+                headers={**self.headers, "Host": address.host},
+                params=params,
+                timeout=self.timeout,
+                extensions={"sni_hostname": address.host},
+            )
 
     async def _request_to_api_hh(self, url: str, params: dict | None = None) -> dict:
         """Запрос к API портала 'hh.ru'."""
         logger.info("🌐 Запрос к API hh.ru. URL: %s, параметры: %s", url, pformat(params))
         try:
-            response = await self.httpx_client.get(
-                url=url,
-                headers=self.headers,
-                params=params or {},
-            )
-
+            response = await self._get(url, params)
             response.raise_for_status()
             response_data = response.json()
             if not isinstance(response_data, dict):

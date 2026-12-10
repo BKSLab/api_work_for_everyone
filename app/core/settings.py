@@ -1,9 +1,10 @@
 import os
 from functools import lru_cache
+from ipaddress import IPv4Address
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -32,8 +33,15 @@ class AppSettings(SettingsBase):
     hh_max_concurrent_requests: int = Field(3, ge=1)
     hh_max_retries: int = Field(3, ge=1)
     hh_retry_delay: float = Field(1.5, ge=0)
+    hh_connect_timeout: float = Field(5, gt=0)
+    hh_fallback_ip: IPv4Address | None = None
     tv_max_retries: int = Field(3, ge=1)
     tv_retry_delay: float = Field(1.5, ge=0)
+
+    @field_validator("hh_fallback_ip", mode="before")
+    @classmethod
+    def empty_hh_fallback_ip(cls, value: object) -> object:
+        return None if value == "" else value
 
 
 class DBSettings(SettingsBase):
