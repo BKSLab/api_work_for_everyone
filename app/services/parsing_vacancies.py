@@ -417,8 +417,8 @@ class VacanciesParsingService:
         if duty_raw:
             duty = (
                 re.sub(r"<[^>]+>", "", duty_raw, flags=re.S)
-                .replace("&nbsp;", "")
-                .replace("&nbsp", "")
+                .replace("&nbsp;", " ")
+                .replace("&nbsp", " ")
                 .strip()
             )
             if not duty:

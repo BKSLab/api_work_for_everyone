@@ -252,7 +252,7 @@ class VacanciesService:
         user_id: str | None = None,
         keyword: str | None = None,
         source: str | None = None,
-    ):
+    ) -> VacanciesListSchema:
         """
         Возвращает пагинированный список вакансий для указанной локации.
 
@@ -275,35 +275,22 @@ class VacanciesService:
             location, page, page_size, keyword, source
         )
 
-        counts_by_source = await self.vacancies_repository.get_count_vacancies_by_source(
-            location=location, keyword=keyword, source=source,
+        vacancies, counts_by_source = await self.vacancies_repository.get_vacancies_page(
+            location=location, page=page, page_size=page_size, keyword=keyword, source=source,
         )
         total = sum(counts_by_source.values())
-        if total == 0:
-            items = []
-        else:
-            vacancies = await self.vacancies_repository.get_vacancies(
-                location=location, page=page, page_size=page_size,
-                keyword=keyword, source=source,
-            )
+        try:
+            items = [VacancySchema.model_validate(vacancy) for vacancy in vacancies]
+        except ValidationError as error:
+            raise VacanciesServiceError(
+                error_details="Ошибка валидации данных при получении списка вакансий."
+            ) from error
 
-            try:
-                items = [
-                    VacancySchema.model_validate(vacancy) for vacancy in vacancies
-                ]
-                # Если пользователь авторизован — проверяем избранное одним запросом
-                if user_id:
-                    vacancy_ids = [item.vacancy_id for item in items]
-                    favorite_ids = await self.favorites_repository.get_favorite_vacancy_ids(
-                        user_id, vacancy_ids
-                    )
-                    for item in items:
-                        item.is_favorite = item.vacancy_id in favorite_ids
-
-            except ValidationError as error:
-                raise VacanciesServiceError(
-                    error_details="Ошибка валидации данных при получении списка вакансий."
-                ) from error
+        if user_id and items:
+            vacancy_ids = [item.vacancy_id for item in items]
+            favorite_ids = await self.favorites_repository.get_favorite_vacancy_ids(user_id, vacancy_ids)
+            for item in items:
+                item.is_favorite = item.vacancy_id in favorite_ids
 
         logger.info(
             "✅ Вакансии получены. Населённый пункт: %s, страница: %s, размер: %s, найдено: %s.",

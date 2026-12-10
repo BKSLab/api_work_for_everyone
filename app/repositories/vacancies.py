@@ -1,13 +1,15 @@
 import logging
 from datetime import datetime
 
-from sqlalchemy import Result, delete, func, insert, or_, select
+from sqlalchemy import Result, delete, func, insert, select, true
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from db.models.vacancies import Vacancies
 from exceptions.repositories import VacanciesRepositoryError
+from repositories.vacancy_search import vacancy_matches
 
 logger = logging.getLogger(__name__)
 
@@ -75,36 +77,48 @@ class VacanciesRepository:
         logger.info("✅ Вакансии обновлены. Населённый пункт: %s, записей: %d.", location, total)
 
     @staticmethod
-    def _vacancy_filters(location: str, keyword: str | None, source: str | None) -> list[ColumnElement[bool]]:
-        """Возвращает общие фильтры выдачи и её счётчиков."""
+    def _vacancy_filters(location: str, source: str | None) -> list[ColumnElement[bool]]:
+        """Ограничивает поиск населённым пунктом и выбранным источником."""
         filters = [Vacancies.location == location]
         if source:
             filters.append(Vacancies.vacancy_source == source)
-        if keyword:
-            pattern = f"%{keyword}%"
-            filters.append(or_(Vacancies.vacancy_name.ilike(pattern), Vacancies.description.ilike(pattern)))
         return filters
 
-    async def get_vacancies(
+    async def get_vacancies_page(
         self,
         location: str,
         page: int,
         page_size: int,
         keyword: str | None = None,
         source: str | None = None,
-    ) -> list[Vacancies]:
-        """Возвращает список вакансий в указанном населенном пункте."""
+    ) -> tuple[list[Vacancies], dict[str, int]]:
+        """Возвращает страницу вакансий и счётчики из одного снимка БД."""
+        matches = vacancy_matches(self._vacancy_filters(location, source), keyword)
+        by_source = (
+            select(matches.c.vacancy_source, func.count().label('total'))
+            .group_by(matches.c.vacancy_source)
+            .subquery()
+        )
+        summary = select(
+            func.jsonb_object_agg(by_source.c.vacancy_source, by_source.c.total, type_=JSONB()).label('counts')
+        ).subquery()
+        page_matches = (
+            select(matches.c.id, matches.c.priority, matches.c.relevance)
+            .order_by(matches.c.priority, matches.c.relevance.desc(), matches.c.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .subquery()
+        )
         try:
             stmt = (
-                select(Vacancies)
-                .where(*self._vacancy_filters(location, keyword, source))
-                .order_by(Vacancies.id)
-                .offset((page - 1) * page_size)
-                .limit(page_size)
+                select(Vacancies, summary.c.counts)
+                .select_from(summary)
+                .outerjoin(page_matches, true())
+                .outerjoin(Vacancies, Vacancies.id == page_matches.c.id)
+                .order_by(page_matches.c.priority, page_matches.c.relevance.desc(), page_matches.c.id)
             )
-            result: Result = await self.db_session.execute(statement=stmt)
-            vacancies: list[Vacancies] = result.scalars().all()
-            return vacancies
+            rows = (await self.db_session.execute(stmt)).all()
+            return [vacancy for vacancy, _ in rows if vacancy is not None], rows[0].counts or {}
         except SQLAlchemyError as error:
             await self.db_session.rollback()
             raise VacanciesRepositoryError(
@@ -141,14 +155,12 @@ class VacanciesRepository:
     async def get_count_vacancies_by_source(
         self,
         location: str,
-        keyword: str | None = None,
-        source: str | None = None,
     ) -> dict[str, int]:
-        """Возвращает количество вакансий по источникам с учётом фильтров."""
+        """Возвращает счётчики источников по сохранённой выдаче населённого пункта."""
         try:
             stmt = (
                 select(Vacancies.vacancy_source, func.count())
-                .where(*self._vacancy_filters(location, keyword, source))
+                .where(Vacancies.location == location)
                 .group_by(Vacancies.vacancy_source)
             )
             result: Result = await self.db_session.execute(statement=stmt)

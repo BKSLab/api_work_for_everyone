@@ -220,7 +220,10 @@ async def get_vacancies(
     page_size: Annotated[
         int, Query(ge=1, le=100, description="Количество вакансий на странице.")
     ] = 10,
-    keyword: Annotated[str | None, Query(description="Ключевое слово для поиска в названии и описании вакансии.")] = None,
+    keyword: Annotated[
+        str | None,
+        Query(description="Поиск по названию и описанию с учётом форм слов. Кавычки задают точную фразу."),
+    ] = None,
     source: Annotated[Literal["hh.ru", "trudvsem.ru"] | None, Query(description="Фильтр по источнику вакансий.")] = None,
 ) -> VacanciesListSchema:
     """Возвращает список вакансий по населенному пункту с пагинацией.
